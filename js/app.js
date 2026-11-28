@@ -3,6 +3,7 @@ import { encryptSecret, decryptSecret } from './crypto.js';
 import { GitHub } from './github.js';
 import { Sync } from './sync.js';
 import { render, newId } from './markdown.js';
+import { createRichEditor } from './editor.js';
 
 const CONFIG_KEY = 'notes-app:config';
 const MODE_KEY = 'notes-app:mode';
@@ -130,7 +131,7 @@ async function start(token) {
   state.sync.addEventListener('conflict', e => onConflicts(e.detail.conflicts));
   await reloadNotes();
   showScreen('app');
-  setMode(localStorage.getItem(MODE_KEY) || 'edit');
+  setMode(localStorage.getItem(MODE_KEY));
   syncNow();
   if (!started) {
     started = true;
@@ -236,7 +237,7 @@ function renderList() {
     return;
   }
   for (const n of notes) {
-    const snippet = (n.body || '').replace(/[#>*_`\-[\]]/g, '').replace(/\s+/g, ' ').trim().slice(0, 90);
+    const snippet = (n.body || '').replace(/<[^>]*>/g, '').replace(/\\$/gm, '').replace(/[#>*_`~\-[\]]/g, '').replace(/\s+/g, ' ').trim().slice(0, 90);
     const li = el('li', { className: `note-item${n.id === state.currentId ? ' active' : ''}`, tabIndex: 0 },
       el('div', { className: 'note-title' },
         el('span', { textContent: n.title || 'Untitled' }),
@@ -298,11 +299,39 @@ function closeEditor() {
   document.body.classList.remove('show-editor');
 }
 
+// Visual editor. `rich.noteId`/`rich.md` remember which note and which Markdown
+// the editor currently holds, so background syncs don't reset the cursor.
+const rich = {
+  api: createRichEditor($('#rich'), $('#toolbar'), {
+    placeholder: 'Start writing…',
+    onChange: md => {
+      const n = current();
+      if (!n || n.folder === 'trash' || rich.noteId !== n.id) return;
+      rich.md = md;
+      touch(n, { body: md });
+      $('#saved-at').textContent = 'Not yet on GitHub';
+      clearTimeout(rich.listTimer);
+      rich.listTimer = setTimeout(renderList, 200);
+    },
+  }),
+  noteId: null,
+  md: null,
+  listTimer: null,
+};
+const mode = () => ($('#panes').classList.contains('mode-markdown') ? 'markdown' : 'visual');
+
+function loadRich(n, force) {
+  if (!force && rich.noteId === n.id && rich.md === (n.body || '')) return;
+  rich.api.setMarkdown(n.body || '');
+  rich.noteId = n.id;
+  rich.md = n.body || '';
+}
+
 function refreshEditorFromState(force = false) {
   const n = current();
   $('#editor').hidden = !n;
   $('#empty').hidden = !!n;
-  if (!n) { state.currentId = null; return; }
+  if (!n) { state.currentId = null; rich.noteId = null; return; }
   const inTrash = n.folder === 'trash';
   const title = $('#title');
   const body = $('#body');
@@ -311,55 +340,58 @@ function refreshEditorFromState(force = false) {
   // Only overwrite the inputs if content actually differs (e.g. updated from GitHub).
   if (force || title.value !== (n.title || '')) title.value = n.title || '';
   if (force || tags.value.split(',').map(t => t.trim()).filter(Boolean).join(', ') !== tagText) tags.value = tagText;
-  if (force || body.value !== (n.body || '')) {
+  if (mode() === 'visual') loadRich(n, force);
+  else if (force || body.value !== (n.body || '')) {
     const pos = body.selectionStart;
     body.value = n.body || '';
     if (!force && document.activeElement === body) body.setSelectionRange(pos, pos);
   }
   [title, body, tags].forEach(i => { i.readOnly = inTrash; });
+  rich.api.setEditable(!inTrash);
   $('#btn-trash').hidden = inTrash;
   $('#btn-restore').hidden = !inTrash;
   $('#btn-purge').hidden = !inTrash;
   $('#saved-at').textContent = n.dirty ? 'Not yet on GitHub' : `Saved ${fmtDate(n.updated)}`;
-  renderPreview();
 }
 
-function renderPreview() {
+function setMode(m) {
+  if (m !== 'markdown') m = 'visual';
+  localStorage.setItem(MODE_KEY, m);
+  $('#panes').className = `panes mode-${m}`;
+  $('#toolbar').hidden = m !== 'visual';
+  $$('[data-mode]').forEach(b => b.classList.toggle('active', b.dataset.mode === m));
   const n = current();
-  if (n && !$('#panes').classList.contains('mode-edit')) $('#preview').innerHTML = render(n.body);
+  if (n) {
+    if (m === 'visual') loadRich(n, true);
+    else $('#body').value = n.body || '';
+  }
 }
 
-function setMode(mode) {
-  if (mode === 'split' && matchMedia('(max-width: 760px)').matches) mode = 'edit';
-  localStorage.setItem(MODE_KEY, mode);
-  $('#panes').className = `panes mode-${mode}`;
-  $$('[data-mode]').forEach(b => b.classList.toggle('active', b.dataset.mode === mode));
-  renderPreview();
-}
-
-function onInput() {
+// Title and tags (the body is handled by the visual editor or the Markdown box).
+function onMetaInput() {
   const n = current();
   if (!n || n.folder === 'trash') return;
   touch(n, {
     title: $('#title').value,
-    body: $('#body').value,
     tags: $('#tags').value.split(',').map(t => t.trim()).filter(Boolean),
   });
   $('#saved-at').textContent = 'Not yet on GitHub';
-  renderPreview();
   renderList();
 }
 
-let previewTimer;
-$('#title').addEventListener('input', onInput);
-$('#tags').addEventListener('input', onInput);
+let listTimer;
+$('#title').addEventListener('input', onMetaInput);
+$('#tags').addEventListener('input', onMetaInput);
+$('#title').addEventListener('keydown', e => {
+  if (e.key === 'Enter') { e.preventDefault(); if (mode() === 'visual') rich.api.focus(); else $('#body').focus(); }
+});
 $('#body').addEventListener('input', () => {
   const n = current();
   if (!n || n.folder === 'trash') return;
   touch(n, { body: $('#body').value });
   $('#saved-at').textContent = 'Not yet on GitHub';
-  clearTimeout(previewTimer);
-  previewTimer = setTimeout(() => { renderPreview(); renderList(); }, 150);
+  clearTimeout(listTimer);
+  listTimer = setTimeout(renderList, 150);
 });
 $('#body').addEventListener('keydown', e => {
   if (e.key === 'Tab' && !e.shiftKey && !e.metaKey && !e.ctrlKey) {
@@ -377,7 +409,6 @@ async function newNote() {
   state.query = '';
   $('#search').value = '';
   openNote(n.id);
-  if ($('#panes').classList.contains('mode-preview')) setMode('edit');
   $('#title').focus();
   setStatus('pending');
   schedulePush();
@@ -665,7 +696,7 @@ $$('[data-gtab]').forEach(b => b.addEventListener('click', () => setGuideTab(b.d
 function openGuide() {
   const dlg = $('#dlg-guide');
   const rows = $('#guide-rows');
-  if (!rows.childElementCount) {
+  if (!rows.querySelector('.guide-row')) {
     $('#guide-users-text').innerHTML = render(GUIDE_USERS);
     for (const [name, md] of GUIDE) {
       rows.append(el('section', { className: 'guide-row' },

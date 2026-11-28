@@ -75,10 +75,9 @@
         <header class="bar editor-bar">
           <button id="btn-back" class="icon mobile-only" aria-label="Back">←</button>
           <button id="btn-guide-mobile" class="mobile-only" title="How to format notes">Guide</button>
-          <div class="seg" role="group" aria-label="View mode">
-            <button data-mode="edit">Edit</button>
-            <button data-mode="split" class="desktop-only">Split</button>
-            <button data-mode="preview">Preview</button>
+          <div class="seg" role="group" aria-label="Editor mode">
+            <button data-mode="visual" title="Formatted editor with buttons">Visual</button>
+            <button data-mode="markdown" title="Edit the raw Markdown text">Markdown</button>
           </div>
           <span class="spacer"></span>
           <span id="saved-at" class="muted small"></span>
@@ -91,9 +90,10 @@
           <input id="title" class="title-input" placeholder="Title" aria-label="Title">
           <input id="tags" class="tags-input" placeholder="tags, comma separated" aria-label="Tags">
         </div>
-        <div id="panes" class="panes mode-edit">
-          <textarea id="body" spellcheck="true" placeholder="Write in Markdown…" aria-label="Note body"></textarea>
-          <article id="preview" class="markdown"></article>
+        <div id="toolbar" class="toolbar" role="toolbar" aria-label="Formatting"></div>
+        <div id="panes" class="panes mode-visual">
+          <div id="rich" class="rich markdown" aria-label="Note body"></div>
+          <textarea id="body" spellcheck="true" placeholder="Write in Markdown…" aria-label="Note body (Markdown)"></textarea>
         </div>
       </div>
     </main>
@@ -140,8 +140,18 @@
       <button data-gtab="users">New user setup</button>
     </nav>
     <div id="guide-format" class="guide-body">
-      <p class="muted small guide-intro">Type the left side in a note; it shows like the right side in Preview or Split view.</p>
-      <div id="guide-rows" class="guide-rows"></div>
+      <div id="guide-rows" class="guide-rows">
+        <section class="guide-buttons">
+          <h4>Buttons</h4>
+          <p>Select some text, then press a button in the toolbar above the note: <b>B</b> bold, <i>I</i> italic, <u>U</u> underline, <s>S</s> cross out, <mark>H</mark> highlight, H1–H3 headings, • bulleted list, 1. numbered list, ☑ checklist, ❝ quote, &lt;/&gt; code, ― line, 🔗 link. Press a button again to undo that formatting.</p>
+          <h4>Lists and levels</h4>
+          <p>In a list, press <kbd>Tab</kbd> to move an item one level deeper and <kbd>Shift</kbd>+<kbd>Tab</kbd> to move it back. On a phone, use the ⇥ and ⇤ buttons. Click a checkbox to tick it.</p>
+          <h4>Shortcuts</h4>
+          <p><kbd>⌘/Ctrl</kbd>+<kbd>B</kbd> bold · <kbd>⌘/Ctrl</kbd>+<kbd>I</kbd> italic · <kbd>⌘/Ctrl</kbd>+<kbd>U</kbd> underline · <kbd>⌘/Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd> cross out · <kbd>⌘/Ctrl</kbd>+<kbd>Z</kbd> undo · <kbd>⌘/Ctrl</kbd>+<kbd>S</kbd> sync now</p>
+          <h4>Typing it yourself (Markdown)</h4>
+          <p class="muted small">In <b>Markdown</b> mode (or on github.com) formatting is written with symbols. Type the left side; it shows like the right side. Typing these in Visual mode also works, e.g. <code>**text**</code> or <code>- </code> at the start of a line.</p>
+        </section>
+      </div>
     </div>
     <div id="guide-users" class="guide-body" hidden>
       <article id="guide-users-text" class="guide-rows markdown"></article>
@@ -182,6 +192,7 @@
   <script src="vendor/marked.min.js"></script>
   <script src="vendor/purify.min.js"></script>
   <script src="vendor/diff.min.js"></script>
+  <script src="vendor/editor.min.js"></script>
   <script type="module" src="js/app.js"></script>
 </body>
 </html>

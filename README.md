@@ -2,6 +2,7 @@
 
 A Markdown note-taking app that runs in the browser (no server) and backs every note up, with full version history, to a **private GitHub repository**.
 
+- **Visual editor:** select text and press a toolbar button to apply bold, italic, underline, cross-out, highlight, headings, bulleted/numbered lists, checklists, quotes, code or links. **Tab** and **Shift+Tab** change a list item's level. Notes are still saved as Markdown, and a **Markdown** mode shows the raw text.
 - **Instant local saves:** notes live in the browser's IndexedDB, so the app works offline.
 - **Batched GitHub commits:** a commit is made ~10s after you stop typing, when you press `Ctrl/Cmd+S` or Sync, or when you leave the tab. Each sync is one commit containing all changed notes.
 - **Undo anything:**
@@ -48,4 +49,9 @@ No build step. Serve the folder locally and open it:
 ```
 python3 -m http.server 8000
 # http://localhost:8000
+```
+
+The visual editor ([Tiptap](https://tiptap.dev) + `tiptap-markdown`) is pre-bundled into `vendor/editor.min.js`. Rebuild it only after changing `tools/editor-entry.js` or upgrading the editor:
+```
+cd tools && npm install && npm run build
 ```
