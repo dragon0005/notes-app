@@ -98,6 +98,8 @@ for (const [w, h] of [[1280, 860], [390, 800]]) {
     await p.click('[data-mode=visual]');
     const tags = await p.$eval('#rich .ProseMirror', e => ['h1', 'h2', 'strong', 'em', 'u', 's', 'mark', 'code', 'blockquote', 'hr', 'ul[data-type=taskList]', 'ol', 'table', 'a'].filter(s => !e.querySelector(s)));
     assert.deepEqual(tags, [], 'missing in visual: ' + tags);
+    const h1Line = await p.$eval('#rich .ProseMirror h1', e => { const c = getComputedStyle(e); return [c.borderBottomStyle, c.textDecorationLine]; });
+    assert.deepEqual(h1Line, ['none', 'none'], 'H1 must not be underlined');
     await p.screenshot({ path: path.join(SHOTS, `editor-${w}.png`) });
     // no edit made in Visual → stored text unchanged
     const m = await md(); assert.equal(m, sample);

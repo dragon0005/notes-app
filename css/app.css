@@ -262,7 +262,7 @@ kbd { font: 12px var(--mono); border: 1px solid var(--border); border-bottom-wid
 /* markdown */
 .markdown { overflow-wrap: anywhere; }
 .markdown h1, .markdown h2, .markdown h3 { line-height: 1.25; margin: 1em 0 .5em; }
-.markdown h1 { font-size: 1.6em; border-bottom: 1px solid var(--border); padding-bottom: .2em; }
+.markdown h1 { font-size: 1.6em; }
 .markdown pre, .markdown code { font-family: var(--mono); background: var(--bg-2); border-radius: 6px; }
 .markdown code { padding: .1em .35em; font-size: .9em; }
 .markdown pre { padding: 12px; overflow-x: auto; }
