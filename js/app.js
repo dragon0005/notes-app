@@ -623,10 +623,50 @@ const GUIDE = [
   ['New paragraph', 'Leave an empty line\n\nbetween paragraphs'],
 ];
 
+const GUIDE_USERS = `
+### Give someone their own private notes
+Anyone can use this app. Each person keeps their notes in **their own** private GitHub repository, so nobody can see anyone else's notes.
+
+**Each new user does this once, with their own GitHub account:**
+
+1. **Create a GitHub account** at [github.com](https://github.com/signup) (if they don't have one).
+2. **Create a private notes repository**: [github.com/new](https://github.com/new)
+   - Name: \`notes-data\` (any name works)
+   - Visibility: **Private**
+   - Leave it empty, the app sets it up.
+3. **Create a token** at [Fine-grained tokens → Generate new token](https://github.com/settings/personal-access-tokens/new):
+   - *Repository access*: **Only select repositories** → their notes repo
+   - *Permissions → Contents*: **Read and write**
+   - Pick an expiration, click **Generate token** and copy it.
+4. **Open the app**: [dragon0005.github.io/notes-app](https://dragon0005.github.io/notes-app/) and enter:
+   - *their* GitHub username
+   - their notes repository name
+   - the token
+   - a passphrase they'll remember (asked each time the app opens)
+
+They repeat step 4 on each of their devices (same token, or a new one).
+
+---
+
+**Sharing a computer?** The app keeps one account per browser, so each person should use their own browser profile (or a different browser). To switch someone out, use **Settings → Reset device**; notes on GitHub are not affected.
+
+**Forgot the passphrase?** On the unlock screen, choose *Forgot passphrase* and enter the token again (or create a new one).
+
+**Token expired?** Create a new one (step 3) and use **Settings → Replace token**.
+`;
+
+function setGuideTab(tab) {
+  $$('[data-gtab]').forEach(b => b.classList.toggle('active', b.dataset.gtab === tab));
+  $('#guide-format').hidden = tab !== 'format';
+  $('#guide-users').hidden = tab !== 'users';
+}
+$$('[data-gtab]').forEach(b => b.addEventListener('click', () => setGuideTab(b.dataset.gtab)));
+
 function openGuide() {
   const dlg = $('#dlg-guide');
   const rows = $('#guide-rows');
   if (!rows.childElementCount) {
+    $('#guide-users-text').innerHTML = render(GUIDE_USERS);
     for (const [name, md] of GUIDE) {
       rows.append(el('section', { className: 'guide-row' },
         el('h4', { textContent: name }),

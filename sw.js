@@ -1,6 +1,6 @@
 // Service worker: caches the app shell so the app opens offline.
 // Bump CACHE when shipping changes so clients pick up the new files promptly.
-const CACHE = 'notes-app-v2';
+const CACHE = 'notes-app-v3';
 const ASSETS = [
   './',
   'index.html',

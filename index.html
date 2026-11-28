@@ -131,12 +131,21 @@
   <!-- Formatting guide (floating, non-modal so you can keep typing) -->
   <dialog id="dlg-guide" class="guide">
     <header class="bar">
-      <strong>Formatting guide</strong>
+      <strong>Guide</strong>
       <span class="spacer"></span>
       <button class="icon" data-close aria-label="Close">✕</button>
     </header>
-    <p class="muted small guide-intro">Type the left side in a note; it shows like the right side in Preview or Split view.</p>
-    <div id="guide-rows" class="guide-rows"></div>
+    <nav class="tabs guide-tabs">
+      <button data-gtab="format" class="active">Formatting</button>
+      <button data-gtab="users">New user setup</button>
+    </nav>
+    <div id="guide-format" class="guide-body">
+      <p class="muted small guide-intro">Type the left side in a note; it shows like the right side in Preview or Split view.</p>
+      <div id="guide-rows" class="guide-rows"></div>
+    </div>
+    <div id="guide-users" class="guide-body" hidden>
+      <article id="guide-users-text" class="guide-rows markdown"></article>
+    </div>
   </dialog>
 
   <!-- Settings dialog -->
