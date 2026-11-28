@@ -1,0 +1,629 @@
+import * as store from './store.js';
+import { encryptSecret, decryptSecret } from './crypto.js';
+import { GitHub } from './github.js';
+import { Sync } from './sync.js';
+import { render, newId } from './markdown.js';
+
+const CONFIG_KEY = 'notes-app:config';
+const MODE_KEY = 'notes-app:mode';
+const LOCAL_SAVE_MS = 500;
+const PUSH_IDLE_MS = 10000;
+const PULL_EVERY_MS = 60000;
+const SNAPSHOT_EVERY_MS = 5 * 60000;
+const CONTENT = ['title', 'body', 'tags', 'created', 'updated', 'version', 'folder'];
+
+const $ = s => document.querySelector(s);
+const $$ = s => [...document.querySelectorAll(s)];
+const el = (tag, props = {}, ...kids) => {
+  const e = Object.assign(document.createElement(tag), props);
+  e.append(...kids.filter(k => k != null));
+  return e;
+};
+const pick = (o, keys) => Object.fromEntries(keys.map(k => [k, o[k]]));
+const fmtDate = iso => (iso ? new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '');
+
+const state = {
+  config: null,
+  token: null,
+  gh: null,
+  sync: null,
+  notes: new Map(),
+  currentId: null,
+  view: 'notes',
+  query: '',
+  pending: new Map(), // id -> local-save timer
+  lastSnap: new Map(),
+  pushTimer: null,
+  status: 'synced',
+};
+
+// ---------- config ----------
+function loadConfig() {
+  try { return JSON.parse(localStorage.getItem(CONFIG_KEY)); } catch { return null; }
+}
+function saveConfig(cfg) { localStorage.setItem(CONFIG_KEY, JSON.stringify(cfg)); state.config = cfg; }
+
+// ---------- screens ----------
+function showScreen(name) {
+  for (const s of ['setup', 'lock', 'app']) $(`#screen-${s}`).hidden = s !== name;
+  if (name === 'lock') {
+    $('#lock-repo').textContent = `${state.config.owner}/${state.config.repo}`;
+    setTimeout(() => $('#lock-form [name=pass]').focus(), 0);
+  }
+  if (name === 'setup' && state.config) {
+    const f = $('#setup-form');
+    f.owner.value = state.config.owner;
+    f.repo.value = state.config.repo;
+  }
+}
+
+function showError(id, msg) {
+  const e = $(id);
+  e.textContent = msg || '';
+  e.hidden = !msg;
+}
+
+$('#setup-form').addEventListener('submit', async ev => {
+  ev.preventDefault();
+  const f = ev.target;
+  const owner = f.owner.value.trim();
+  const repo = f.repo.value.trim();
+  const token = f.token.value.trim();
+  if (f.pass.value !== f.pass2.value) return showError('#setup-error', 'Passphrases do not match.');
+  showError('#setup-error', '');
+  const btn = f.querySelector('button[type=submit]');
+  btn.disabled = true;
+  btn.textContent = 'Connecting…';
+  try {
+    const gh = new GitHub({ token, owner, repo });
+    const info = await gh.getRepo();
+    if (!info.private && !confirm(`${owner}/${repo} is PUBLIC — anyone could read your notes. Continue anyway?`)) return;
+    const old = state.config;
+    if (old && (old.owner !== owner || old.repo !== repo)) {
+      const dirty = (await store.allNotes()).some(n => n.dirty);
+      if (!confirm(`Switching repository clears the notes cached on this device${dirty ? ' (including UNSYNCED changes)' : ''}. Continue?`)) return;
+      await store.clearAll();
+    }
+    const secret = await encryptSecret(token, f.pass.value);
+    saveConfig({ owner, repo, branch: info.default_branch || 'main', secret });
+    f.reset();
+    await start(token);
+  } catch (e) {
+    showError('#setup-error', e.status === 404 || e.status === 401
+      ? 'Repository not found or token has no access to it.'
+      : e.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Connect';
+  }
+});
+
+$('#lock-form').addEventListener('submit', async ev => {
+  ev.preventDefault();
+  const f = ev.target;
+  const btn = f.querySelector('button[type=submit]');
+  btn.disabled = true;
+  try {
+    const token = await decryptSecret(state.config.secret, f.pass.value);
+    f.reset();
+    showError('#lock-error', '');
+    await start(token);
+  } catch (e) {
+    showError('#lock-error', e.message);
+    f.pass.select();
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+$('#forgot').addEventListener('click', () => showScreen('setup'));
+
+// ---------- start / sync wiring ----------
+let started = false;
+async function start(token) {
+  state.token = token;
+  state.gh = new GitHub({ token, owner: state.config.owner, repo: state.config.repo });
+  state.sync = new Sync(state.gh, state.config.branch);
+  state.sync.beforeSync = flushAll;
+  state.sync.addEventListener('status', e => setStatus(e.detail.state, e.detail.message));
+  state.sync.addEventListener('changed', reloadNotes);
+  state.sync.addEventListener('conflict', e => onConflicts(e.detail.conflicts));
+  await reloadNotes();
+  showScreen('app');
+  setMode(localStorage.getItem(MODE_KEY) || 'edit');
+  syncNow();
+  if (!started) {
+    started = true;
+    setInterval(() => { if (navigator.onLine) syncNow(); }, PULL_EVERY_MS);
+    window.addEventListener('focus', () => syncNow());
+    window.addEventListener('online', () => syncNow());
+    window.addEventListener('offline', () => setStatus('offline'));
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') { flushAll().then(() => syncNow()); }
+    });
+    window.addEventListener('beforeunload', e => {
+      if (state.pending.size) { flushAll(); e.preventDefault(); }
+    });
+  }
+}
+
+function syncNow() {
+  if (!state.sync) return Promise.resolve();
+  clearTimeout(state.pushTimer);
+  return state.sync.sync().catch(err => console.warn('Sync failed:', err));
+}
+
+function schedulePush() {
+  clearTimeout(state.pushTimer);
+  state.pushTimer = setTimeout(syncNow, PUSH_IDLE_MS);
+}
+
+function setStatus(s, message) {
+  if (s === 'synced' && state.pending.size) s = 'pending';
+  state.status = s;
+  const labels = { synced: 'Synced', pending: 'Unsynced changes', syncing: 'Syncing…', offline: 'Offline', error: 'Sync error' };
+  const pill = $('#status');
+  pill.textContent = labels[s] || s;
+  pill.className = `pill ${s}`;
+  pill.title = message || labels[s] || '';
+}
+
+// ---------- notes in memory ----------
+async function reloadNotes() {
+  const all = await store.allNotes();
+  const next = new Map();
+  for (const n of all) {
+    const mem = state.notes.get(n.id);
+    // Keep in-memory edits that haven't been written to IndexedDB yet.
+    next.set(n.id, mem && state.pending.has(n.id) ? { ...n, ...pick(mem, CONTENT), dirty: true } : n);
+  }
+  for (const [id, mem] of state.notes) if (!next.has(id) && state.pending.has(id)) next.set(id, mem);
+  state.notes = next;
+  renderList();
+  refreshEditorFromState();
+}
+
+const current = () => state.notes.get(state.currentId);
+
+async function saveNow(id) {
+  clearTimeout(state.pending.get(id));
+  state.pending.delete(id);
+  const m = state.notes.get(id);
+  if (!m) return;
+  await store.updateNote(id, n => {
+    if (!n) n = { ...m, baseSha: null, basePath: null };
+    Object.assign(n, pick(m, CONTENT));
+    n.dirty = true;
+    return n;
+  });
+  if (Date.now() - (state.lastSnap.get(id) || 0) > SNAPSHOT_EVERY_MS) {
+    state.lastSnap.set(id, Date.now());
+    await store.addRevision(id, { ...m, reason: 'Autosave' });
+  }
+}
+
+function flushAll() { return Promise.all([...state.pending.keys()].map(saveNow)); }
+
+function scheduleSave(id) {
+  clearTimeout(state.pending.get(id));
+  state.pending.set(id, setTimeout(() => saveNow(id), LOCAL_SAVE_MS));
+  schedulePush();
+}
+
+// Applies content changes to a note in memory and queues save + push.
+function touch(n, changes) {
+  Object.assign(n, changes, { updated: new Date().toISOString(), version: (n.version || 0) + 1, dirty: true });
+  scheduleSave(n.id);
+  setStatus('pending');
+}
+
+// ---------- list ----------
+function visibleNotes() {
+  const q = state.query.toLowerCase();
+  return [...state.notes.values()]
+    .filter(n => !n.pendingDelete && n.folder === (state.view === 'trash' ? 'trash' : 'notes'))
+    .filter(n => !q || `${n.title}\n${n.body}\n${(n.tags || []).join(' ')}`.toLowerCase().includes(q))
+    .sort((a, b) => (b.updated || '').localeCompare(a.updated || ''));
+}
+
+function renderList() {
+  if (state.view === 'deleted') return; // rendered by loadDeleted()
+  const ul = $('#note-list');
+  ul.replaceChildren();
+  const notes = visibleNotes();
+  if (!notes.length) {
+    ul.append(el('li', { className: 'empty-item muted', textContent: state.view === 'trash' ? 'Trash is empty.' : state.query ? 'No matches.' : 'No notes yet.' }));
+    return;
+  }
+  for (const n of notes) {
+    const snippet = (n.body || '').replace(/[#>*_`\-[\]]/g, '').replace(/\s+/g, ' ').trim().slice(0, 90);
+    const li = el('li', { className: `note-item${n.id === state.currentId ? ' active' : ''}`, tabIndex: 0 },
+      el('div', { className: 'note-title' },
+        el('span', { textContent: n.title || 'Untitled' }),
+        n.dirty ? el('span', { className: 'dot', title: 'Not yet on GitHub' }) : null),
+      el('div', { className: 'note-snippet muted', textContent: snippet || ' ' }),
+      el('div', { className: 'note-date muted small', textContent: fmtDate(n.updated) + ((n.tags || []).length ? ` · ${n.tags.join(', ')}` : '') }));
+    li.addEventListener('click', () => openNote(n.id));
+    li.addEventListener('keydown', e => { if (e.key === 'Enter') openNote(n.id); });
+    ul.append(li);
+  }
+}
+
+function setView(view) {
+  state.view = view;
+  $$('#sidebar .tabs button').forEach(b => b.classList.toggle('active', b.dataset.view === view));
+  $('#btn-new').hidden = view !== 'notes';
+  $('#search').hidden = view === 'deleted';
+  if (view === 'deleted') loadDeleted(); else renderList();
+}
+
+async function loadDeleted() {
+  const ul = $('#note-list');
+  ul.replaceChildren(el('li', { className: 'empty-item muted', textContent: 'Searching GitHub history…' }));
+  try {
+    const items = await state.sync.recentlyDeleted([...state.notes.keys()]);
+    if (state.view !== 'deleted') return;
+    ul.replaceChildren();
+    if (!items.length) ul.append(el('li', { className: 'empty-item muted', textContent: 'No permanently deleted notes found in recent history.' }));
+    for (const it of items) {
+      const btn = el('button', { textContent: 'Recover', className: 'small-btn' });
+      btn.addEventListener('click', async () => {
+        btn.disabled = true;
+        const now = new Date().toISOString();
+        const n = { id: it.id, ...it.note, folder: 'notes', updated: now, version: 1, dirty: true, baseSha: null, basePath: null };
+        await store.putNote(n);
+        state.notes.set(n.id, n);
+        btn.textContent = 'Recovered';
+        syncNow();
+      });
+      ul.append(el('li', { className: 'note-item' },
+        el('div', { className: 'note-title' }, el('span', { textContent: it.note.title || 'Untitled' })),
+        el('div', { className: 'note-snippet muted', textContent: (it.note.body || '').slice(0, 90) }),
+        el('div', { className: 'note-date muted small' }, `Deleted ${fmtDate(it.deletedAt)} `, btn)));
+    }
+  } catch (e) {
+    ul.replaceChildren(el('li', { className: 'empty-item error', textContent: `Could not load history: ${e.message}` }));
+  }
+}
+
+// ---------- editor ----------
+function openNote(id) {
+  state.currentId = id;
+  renderList();
+  refreshEditorFromState(true);
+  document.body.classList.add('show-editor');
+}
+
+function closeEditor() {
+  document.body.classList.remove('show-editor');
+}
+
+function refreshEditorFromState(force = false) {
+  const n = current();
+  $('#editor').hidden = !n;
+  $('#empty').hidden = !!n;
+  if (!n) { state.currentId = null; return; }
+  const inTrash = n.folder === 'trash';
+  const title = $('#title');
+  const body = $('#body');
+  const tags = $('#tags');
+  const tagText = (n.tags || []).join(', ');
+  // Only overwrite the inputs if content actually differs (e.g. updated from GitHub).
+  if (force || title.value !== (n.title || '')) title.value = n.title || '';
+  if (force || tags.value.split(',').map(t => t.trim()).filter(Boolean).join(', ') !== tagText) tags.value = tagText;
+  if (force || body.value !== (n.body || '')) {
+    const pos = body.selectionStart;
+    body.value = n.body || '';
+    if (!force && document.activeElement === body) body.setSelectionRange(pos, pos);
+  }
+  [title, body, tags].forEach(i => { i.readOnly = inTrash; });
+  $('#btn-trash').hidden = inTrash;
+  $('#btn-restore').hidden = !inTrash;
+  $('#btn-purge').hidden = !inTrash;
+  $('#saved-at').textContent = n.dirty ? 'Not yet on GitHub' : `Saved ${fmtDate(n.updated)}`;
+  renderPreview();
+}
+
+function renderPreview() {
+  const n = current();
+  if (n && !$('#panes').classList.contains('mode-edit')) $('#preview').innerHTML = render(n.body);
+}
+
+function setMode(mode) {
+  if (mode === 'split' && matchMedia('(max-width: 760px)').matches) mode = 'edit';
+  localStorage.setItem(MODE_KEY, mode);
+  $('#panes').className = `panes mode-${mode}`;
+  $$('[data-mode]').forEach(b => b.classList.toggle('active', b.dataset.mode === mode));
+  renderPreview();
+}
+
+function onInput() {
+  const n = current();
+  if (!n || n.folder === 'trash') return;
+  touch(n, {
+    title: $('#title').value,
+    body: $('#body').value,
+    tags: $('#tags').value.split(',').map(t => t.trim()).filter(Boolean),
+  });
+  $('#saved-at').textContent = 'Not yet on GitHub';
+  renderPreview();
+  renderList();
+}
+
+let previewTimer;
+$('#title').addEventListener('input', onInput);
+$('#tags').addEventListener('input', onInput);
+$('#body').addEventListener('input', () => {
+  const n = current();
+  if (!n || n.folder === 'trash') return;
+  touch(n, { body: $('#body').value });
+  $('#saved-at').textContent = 'Not yet on GitHub';
+  clearTimeout(previewTimer);
+  previewTimer = setTimeout(() => { renderPreview(); renderList(); }, 150);
+});
+$('#body').addEventListener('keydown', e => {
+  if (e.key === 'Tab' && !e.shiftKey && !e.metaKey && !e.ctrlKey) {
+    e.preventDefault();
+    document.execCommand('insertText', false, '  ');
+  }
+});
+
+async function newNote() {
+  if (state.view !== 'notes') setView('notes');
+  const now = new Date().toISOString();
+  const n = { id: newId(), title: '', body: '', tags: [], created: now, updated: now, folder: 'notes', version: 1, dirty: true, baseSha: null, basePath: null };
+  await store.putNote(n);
+  state.notes.set(n.id, n);
+  state.query = '';
+  $('#search').value = '';
+  openNote(n.id);
+  if ($('#panes').classList.contains('mode-preview')) setMode('edit');
+  $('#title').focus();
+  setStatus('pending');
+  schedulePush();
+}
+
+async function moveNote(id, folder) {
+  const n = state.notes.get(id);
+  if (!n) return;
+  await saveNow(id);
+  await store.addRevision(id, { ...n, reason: folder === 'trash' ? 'Before delete' : 'Before restore' });
+  touch(n, { folder });
+  await saveNow(id);
+  if (state.currentId === id) { state.currentId = null; closeEditor(); }
+  renderList();
+  refreshEditorFromState();
+  syncNow();
+}
+
+async function purgeNote(id) {
+  const n = state.notes.get(id);
+  if (!n || !confirm(`Permanently delete "${n.title || 'Untitled'}"?\n\nIt can still be recovered later from the Recover tab (GitHub history).`)) return;
+  clearTimeout(state.pending.get(id));
+  state.pending.delete(id);
+  await store.addRevision(id, { ...n, reason: 'Before permanent delete' });
+  if (!n.basePath) {
+    await store.deleteNote(id);
+    state.notes.delete(id);
+  } else {
+    n.pendingDelete = true;
+    n.dirty = true;
+    await store.updateNote(id, r => (r ? Object.assign(r, { pendingDelete: true, dirty: true }) : undefined));
+  }
+  state.currentId = null;
+  closeEditor();
+  renderList();
+  refreshEditorFromState();
+  syncNow();
+}
+
+function onConflicts(conflicts) {
+  const banner = $('#banner');
+  const names = conflicts.map(c => `"${c.title || 'Untitled'}"`).join(', ');
+  banner.replaceChildren(
+    el('span', { textContent: `${names} changed on another device while you edited here. Your version was kept as a separate "(conflict …)" note — nothing was lost.` }),
+    el('button', { className: 'icon', textContent: '✕', onclick: () => { banner.hidden = true; } }));
+  banner.hidden = false;
+  const mine = conflicts.find(c => c.originalId === state.currentId);
+  if (mine) {
+    // Keep the user in their own text.
+    store.getNote(mine.copyId).then(copy => {
+      if (!copy) return;
+      state.notes.set(copy.id, copy);
+      openNote(copy.id);
+    });
+  }
+}
+
+// ---------- history dialog ----------
+const hist = { src: 'github', items: [], selected: null, view: 'content' };
+
+async function openHistory() {
+  const n = current();
+  if (!n) return;
+  await saveNow(n.id);
+  hist.selected = null;
+  $('#history-title').textContent = `History — ${n.title || 'Untitled'}`;
+  $('#btn-restore-version').disabled = true;
+  $('#history-content').replaceChildren('Pick a version on the left.');
+  $('#history-content').className = 'history-content muted';
+  $('#dlg-history').showModal();
+  loadHistory(hist.src);
+}
+
+async function loadHistory(src) {
+  hist.src = src;
+  $$('#dlg-history .tabs button').forEach(b => b.classList.toggle('active', b.dataset.src === src));
+  const ul = $('#history-items');
+  const n = current();
+  ul.replaceChildren(el('li', { className: 'empty-item muted', textContent: 'Loading…' }));
+  try {
+    if (src === 'github') {
+      if (!n.basePath && !n.baseSha) {
+        hist.items = [];
+      } else {
+        hist.items = (await state.sync.noteHistory(n.id)).map(c => ({
+          label: c.message.split('\n')[0], date: c.date, url: c.url,
+          load: () => state.sync.versionAt(n.id, c.sha),
+        }));
+      }
+    } else {
+      hist.items = (await store.getRevisions(n.id)).map(r => ({
+        label: r.reason || 'Snapshot', date: r.at,
+        load: async () => ({ title: r.title, body: r.body, tags: r.tags }),
+      }));
+    }
+    if (hist.src !== src) return;
+    ul.replaceChildren();
+    if (!hist.items.length) ul.append(el('li', { className: 'empty-item muted', textContent: src === 'github' ? 'Not on GitHub yet.' : 'No local snapshots yet.' }));
+    hist.items.forEach((it, i) => {
+      const li = el('li', { className: 'note-item', tabIndex: 0 },
+        el('div', { className: 'note-title' }, el('span', { textContent: it.label })),
+        el('div', { className: 'note-date muted small', textContent: fmtDate(it.date) + (i === 0 && src === 'github' ? ' · latest' : '') }));
+      li.addEventListener('click', () => selectVersion(it, li));
+      li.addEventListener('keydown', e => { if (e.key === 'Enter') selectVersion(it, li); });
+      ul.append(li);
+    });
+  } catch (e) {
+    ul.replaceChildren(el('li', { className: 'empty-item error', textContent: e.message }));
+  }
+}
+
+async function selectVersion(it, li) {
+  $$('#history-items .note-item').forEach(x => x.classList.toggle('active', x === li));
+  const box = $('#history-content');
+  box.className = 'history-content muted';
+  box.textContent = 'Loading…';
+  $('#btn-restore-version').disabled = true;
+  try {
+    const v = await it.load();
+    hist.selected = v;
+    $('#btn-restore-version').disabled = !v;
+    renderVersion();
+  } catch (e) {
+    box.textContent = e.message;
+  }
+}
+
+function renderVersion() {
+  const box = $('#history-content');
+  const v = hist.selected;
+  $$('[data-hview]').forEach(b => b.classList.toggle('active', b.dataset.hview === hist.view));
+  if (!v) { box.className = 'history-content muted'; box.textContent = 'The note did not exist in this version (deleted here).'; return; }
+  box.className = 'history-content';
+  if (hist.view === 'content') {
+    box.replaceChildren(el('h2', { textContent: v.title || 'Untitled' }));
+    box.append(el('article', { className: 'markdown', innerHTML: render(v.body) }));
+  } else {
+    const n = current();
+    const oldText = `# ${v.title || ''}\n\n${v.body || ''}`;
+    const curText = `# ${n.title || ''}\n\n${n.body || ''}`;
+    const pre = el('pre', { className: 'diff' });
+    const parts = window.Diff.diffLines(oldText, curText);
+    if (parts.length === 1 && !parts[0].added && !parts[0].removed) pre.append('Identical to the current version.');
+    for (const p of parts) pre.append(el('span', { className: p.added ? 'add' : p.removed ? 'del' : 'same', textContent: p.value }));
+    box.replaceChildren(el('p', { className: 'muted small', textContent: 'Red = only in this old version · Green = only in the current note' }), pre);
+  }
+}
+
+$('#btn-restore-version').addEventListener('click', async () => {
+  const n = current();
+  const v = hist.selected;
+  if (!n || !v) return;
+  await store.addRevision(n.id, { ...n, reason: 'Before restoring old version' });
+  touch(n, { title: v.title, body: v.body, tags: v.tags || [] });
+  await saveNow(n.id);
+  $('#dlg-history').close();
+  refreshEditorFromState(true);
+  renderList();
+  syncNow();
+});
+
+$$('#dlg-history .tabs button').forEach(b => b.addEventListener('click', () => loadHistory(b.dataset.src)));
+$$('[data-hview]').forEach(b => b.addEventListener('click', () => { hist.view = b.dataset.hview; renderVersion(); }));
+$$('dialog [data-close]').forEach(b => b.addEventListener('click', () => b.closest('dialog').close()));
+
+// ---------- settings ----------
+$('#btn-settings').addEventListener('click', () => {
+  const { owner, repo } = state.config;
+  const a = $('#repo-link');
+  a.href = `https://github.com/${owner}/${repo}`;
+  a.textContent = `${owner}/${repo}`;
+  $('#pass-msg').textContent = '';
+  $('#token-msg').textContent = '';
+  $('#dlg-settings').showModal();
+});
+
+$('#btn-lock').addEventListener('click', async () => {
+  await flushAll();
+  await syncNow();
+  location.reload();
+});
+
+$('#pass-form').addEventListener('submit', async ev => {
+  ev.preventDefault();
+  const f = ev.target;
+  if (f.pass.value !== f.pass2.value) { $('#pass-msg').textContent = 'Passphrases do not match.'; return; }
+  saveConfig({ ...state.config, secret: await encryptSecret(state.token, f.pass.value) });
+  f.reset();
+  $('#pass-msg').textContent = 'Passphrase changed.';
+});
+
+$('#token-form').addEventListener('submit', async ev => {
+  ev.preventDefault();
+  const f = ev.target;
+  const token = f.token.value.trim();
+  const msg = $('#token-msg');
+  msg.textContent = 'Checking…';
+  try {
+    await new GitHub({ token, owner: state.config.owner, repo: state.config.repo }).getRepo();
+  } catch (e) {
+    msg.textContent = `Token rejected: ${e.message}`;
+    return;
+  }
+  const pass = prompt('Enter your passphrase to encrypt the new token:');
+  if (!pass) { msg.textContent = 'Cancelled.'; return; }
+  try { await decryptSecret(state.config.secret, pass); } catch { msg.textContent = 'Wrong passphrase.'; return; }
+  saveConfig({ ...state.config, secret: await encryptSecret(token, pass) });
+  state.token = token;
+  state.gh.token = token;
+  f.reset();
+  msg.textContent = 'Token replaced.';
+  syncNow();
+});
+
+$('#btn-reset').addEventListener('click', async () => {
+  const dirty = [...state.notes.values()].filter(n => n.dirty).length;
+  const warn = dirty ? `\n\nWARNING: ${dirty} note(s) have changes that are NOT on GitHub yet and will be lost.` : '';
+  if (!confirm(`Reset this device? Notes on GitHub stay safe.${warn}`)) return;
+  await store.clearAll();
+  localStorage.removeItem(CONFIG_KEY);
+  location.reload();
+});
+
+// ---------- misc wiring ----------
+$('#btn-new').addEventListener('click', newNote);
+$('#btn-sync').addEventListener('click', () => syncNow());
+$('#btn-history').addEventListener('click', openHistory);
+$('#btn-trash').addEventListener('click', () => moveNote(state.currentId, 'trash'));
+$('#btn-restore').addEventListener('click', () => moveNote(state.currentId, 'notes'));
+$('#btn-purge').addEventListener('click', () => purgeNote(state.currentId));
+$('#btn-back').addEventListener('click', closeEditor);
+$$('[data-mode]').forEach(b => b.addEventListener('click', () => setMode(b.dataset.mode)));
+$$('#sidebar .tabs button').forEach(b => b.addEventListener('click', () => setView(b.dataset.view)));
+$('#search').addEventListener('input', e => { state.query = e.target.value; renderList(); });
+
+document.addEventListener('keydown', e => {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+    e.preventDefault();
+    flushAll().then(syncNow);
+  }
+});
+
+// ---------- boot ----------
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('sw.js').catch(e => console.warn('SW registration failed', e));
+}
+
+state.config = loadConfig();
+showScreen(state.config ? 'lock' : 'setup');

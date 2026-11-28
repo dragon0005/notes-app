@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Notes</title>
+  <meta name="theme-color" content="#1f6feb">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+
+  <!-- First-run / reconnect -->
+  <section id="screen-setup" class="screen center" hidden>
+    <form id="setup-form" class="card">
+      <h1>Set up Notes</h1>
+      <p class="muted">Notes are backed up, with full version history, to a private GitHub repository.</p>
+      <label>GitHub username or org <input name="owner" required autocomplete="username"></label>
+      <label>Notes repository <input name="repo" required value="notes-data"></label>
+      <label>Fine-grained token
+        <input name="token" type="password" required autocomplete="off" placeholder="github_pat_…">
+        <small class="muted">Repository access: only the notes repo. Permission: Contents → Read and write.</small>
+      </label>
+      <label>Passphrase (encrypts the token on this device)
+        <input name="pass" type="password" required minlength="6" autocomplete="new-password">
+      </label>
+      <label>Repeat passphrase <input name="pass2" type="password" required autocomplete="new-password"></label>
+      <p class="error" id="setup-error" hidden></p>
+      <button class="primary" type="submit">Connect</button>
+    </form>
+  </section>
+
+  <!-- Unlock -->
+  <section id="screen-lock" class="screen center" hidden>
+    <form id="lock-form" class="card">
+      <h1>Notes</h1>
+      <p class="muted" id="lock-repo"></p>
+      <label>Passphrase <input name="pass" type="password" required autocomplete="current-password" autofocus></label>
+      <p class="error" id="lock-error" hidden></p>
+      <button class="primary" type="submit">Unlock</button>
+      <button type="button" class="link" id="forgot">Forgot passphrase? Enter the token again</button>
+    </form>
+  </section>
+
+  <!-- Main app -->
+  <section id="screen-app" class="screen" hidden>
+    <aside id="sidebar">
+      <header class="bar">
+        <strong>Notes</strong>
+        <span id="status" class="pill" title="Sync status">…</span>
+        <span class="spacer"></span>
+        <button id="btn-sync" class="icon" title="Sync now (Ctrl/Cmd+S)" aria-label="Sync now">⟳</button>
+        <button id="btn-settings" class="icon" title="Settings" aria-label="Settings">⚙</button>
+      </header>
+      <div class="sidebar-tools">
+        <button id="btn-new" class="primary wide">+ New note</button>
+        <input id="search" type="search" placeholder="Search notes…" aria-label="Search">
+        <nav class="tabs" role="tablist">
+          <button data-view="notes" class="active">Notes</button>
+          <button data-view="trash">Trash</button>
+          <button data-view="deleted" title="Permanently deleted notes recoverable from GitHub history">Recover</button>
+        </nav>
+      </div>
+      <ul id="note-list" class="note-list"></ul>
+    </aside>
+
+    <main id="editor-pane">
+      <div id="banner" class="banner" hidden></div>
+      <div id="empty" class="empty muted">Select a note or create a new one.</div>
+      <div id="editor" hidden>
+        <header class="bar editor-bar">
+          <button id="btn-back" class="icon mobile-only" aria-label="Back">←</button>
+          <div class="seg" role="group" aria-label="View mode">
+            <button data-mode="edit">Edit</button>
+            <button data-mode="split" class="desktop-only">Split</button>
+            <button data-mode="preview">Preview</button>
+          </div>
+          <span class="spacer"></span>
+          <span id="saved-at" class="muted small"></span>
+          <button id="btn-history">History</button>
+          <button id="btn-trash" class="danger">Delete</button>
+          <button id="btn-restore" hidden>Restore</button>
+          <button id="btn-purge" class="danger" hidden>Delete forever</button>
+        </header>
+        <div class="meta-fields">
+          <input id="title" class="title-input" placeholder="Title" aria-label="Title">
+          <input id="tags" class="tags-input" placeholder="tags, comma separated" aria-label="Tags">
+        </div>
+        <div id="panes" class="panes mode-edit">
+          <textarea id="body" spellcheck="true" placeholder="Write in Markdown…" aria-label="Note body"></textarea>
+          <article id="preview" class="markdown"></article>
+        </div>
+      </div>
+    </main>
+  </section>
+
+  <!-- History dialog -->
+  <dialog id="dlg-history" class="big">
+    <header class="bar">
+      <strong id="history-title">History</strong>
+      <span class="spacer"></span>
+      <button class="icon" data-close aria-label="Close">✕</button>
+    </header>
+    <div class="history">
+      <div class="history-list">
+        <nav class="tabs">
+          <button data-src="github" class="active">GitHub</button>
+          <button data-src="local">This device</button>
+        </nav>
+        <ul id="history-items" class="note-list"></ul>
+      </div>
+      <div class="history-view">
+        <div class="bar">
+          <div class="seg">
+            <button data-hview="content" class="active">Content</button>
+            <button data-hview="diff">Changes vs current</button>
+          </div>
+          <span class="spacer"></span>
+          <button id="btn-restore-version" class="primary" disabled>Restore this version</button>
+        </div>
+        <div id="history-content" class="history-content muted">Pick a version on the left.</div>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Settings dialog -->
+  <dialog id="dlg-settings">
+    <header class="bar">
+      <strong>Settings</strong>
+      <span class="spacer"></span>
+      <button class="icon" data-close aria-label="Close">✕</button>
+    </header>
+    <div class="settings">
+      <p>Repository: <a id="repo-link" target="_blank" rel="noopener"></a></p>
+      <button id="btn-lock">Lock now</button>
+      <form id="pass-form">
+        <h3>Change passphrase</h3>
+        <input name="pass" type="password" required minlength="6" placeholder="New passphrase" autocomplete="new-password">
+        <input name="pass2" type="password" required placeholder="Repeat" autocomplete="new-password">
+        <button type="submit">Change</button>
+        <span class="muted small" id="pass-msg"></span>
+      </form>
+      <form id="token-form">
+        <h3>Replace token</h3>
+        <input name="token" type="password" required placeholder="github_pat_…" autocomplete="off">
+        <button type="submit">Replace</button>
+        <span class="muted small" id="token-msg"></span>
+      </form>
+      <div>
+        <h3>Reset this device</h3>
+        <p class="muted small">Removes the cached notes and token from this browser. Notes on GitHub are not touched.</p>
+        <button id="btn-reset" class="danger">Reset device</button>
+      </div>
+    </div>
+  </dialog>
+
+  <script src="vendor/marked.min.js"></script>
+  <script src="vendor/purify.min.js"></script>
+  <script src="vendor/diff.min.js"></script>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

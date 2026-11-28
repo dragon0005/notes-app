@@ -1,0 +1,51 @@
+# Notes
+
+A Markdown note-taking app that runs in the browser (no server) and backs every note up, with full version history, to a **private GitHub repository**.
+
+- **Instant local saves:** notes live in the browser's IndexedDB, so the app works offline.
+- **Batched GitHub commits:** a commit is made ~10s after you stop typing, when you press `Ctrl/Cmd+S` or Sync, or when you leave the tab. Each sync is one commit containing all changed notes.
+- **Undo anything:**
+  - **History** shows every GitHub version of a note, plus snapshots kept on this device. You can view a diff and restore any version; a restore is a new commit, so nothing is rewritten.
+  - **Delete** moves a note to **Trash** (`trash/` in the repo).
+  - **Delete forever** removes the file, but the **Recover** tab finds it in git history and brings it back.
+- **Multiple devices:** the app pulls on open, on focus and every 60s. If the same note was edited on two devices, both versions are kept: the other device's version stays in place and yours is saved as a `(conflict …)` copy.
+- **Token security:** the GitHub token is encrypted with your passphrase (PBKDF2 + AES-GCM) and only decrypted in memory. You enter the passphrase each time you open the app.
+
+## Setup
+
+### 1. Publish the app (this repo) with GitHub Pages
+1. Create a repo, e.g. `notes-app`, and push this code to its `main` branch.
+2. In the repo, open **Settings → Pages → Build and deployment**, choose **Deploy from a branch**, then `main` / `(root)`.
+3. The app will be at `https://<your-user>.github.io/notes-app/`.
+
+### 2. Create the notes repo
+Create a **private** repo, e.g. `notes-data`. It can be empty; the app initializes it.
+
+### 3. Create a fine-grained token
+In GitHub, go to **Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token**:
+- **Repository access:** *Only select repositories*, then choose `notes-data`.
+- **Permissions:** *Contents*, set to **Read and write** (Metadata read-only is added automatically).
+- **Expiration:** your choice. When it expires, use *Settings → Replace token* in the app.
+
+### 4. Connect
+Open the app and enter your username, `notes-data`, the token and a passphrase. Repeat this on each device.
+
+## Notes repo layout
+```
+notes/<id>.md   active notes (YAML front matter + Markdown body)
+trash/<id>.md   notes in Trash
+README.md
+```
+Files are named by a stable ID, so renaming a note doesn't break its history. You can also read and edit notes directly on github.com; the app picks up the changes.
+
+## Good to know
+- Only the token is encrypted. Notes cached in the browser are stored as plain text, like any web app's data, so use the app on devices you trust.
+- *Reset device* (Settings) clears the local cache and token. Notes on GitHub are untouched.
+- After changing the app's files, bump `CACHE` in `sw.js` so installed copies update promptly.
+
+## Development
+No build step. Serve the folder locally and open it:
+```
+python3 -m http.server 8000
+# http://localhost:8000
+```
