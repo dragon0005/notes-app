@@ -702,6 +702,12 @@ document.addEventListener('keydown', e => {
 // ---------- boot ----------
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('sw.js').catch(e => console.warn('SW registration failed', e));
+  // When a new version takes over, reload once so all files come from the same version.
+  // Skipped while there are unsaved edits; they'd be flushed by the next reload anyway.
+  const hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (hadController && !state.pending.size) location.reload();
+  });
 }
 
 state.config = loadConfig();

@@ -1,6 +1,8 @@
-// Service worker: caches the app shell so the app opens offline.
-// Bump CACHE when shipping changes so clients pick up the new files promptly.
-const CACHE = 'notes-app-v3';
+// Service worker: lets the app open offline.
+// Network-first: when online you always get the latest deployed files (bypassing
+// the browser's HTTP cache, which GitHub Pages sets to 10 minutes); the cache is
+// only used when offline. Bump CACHE when shipping changes.
+const CACHE = 'notes-app-v4';
 const ASSETS = [
   './',
   'index.html',
@@ -19,7 +21,11 @@ const ASSETS = [
 ];
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)).then(() => self.skipWaiting()));
+  e.waitUntil(
+    caches.open(CACHE)
+      .then(c => c.addAll(ASSETS.map(u => new Request(u, { cache: 'reload' }))))
+      .then(() => self.skipWaiting()),
+  );
 });
 
 self.addEventListener('activate', e => {
@@ -30,20 +36,19 @@ self.addEventListener('activate', e => {
   );
 });
 
-// Stale-while-revalidate for same-origin GETs; GitHub API calls are never intercepted.
+// GitHub API calls (other origin) are never intercepted.
 self.addEventListener('fetch', e => {
   const req = e.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== self.location.origin) return;
-  e.respondWith(
-    caches.open(CACHE).then(async cache => {
+  e.respondWith((async () => {
+    const cache = await caches.open(CACHE);
+    try {
+      const res = await fetch(req, { cache: 'no-cache' });
+      if (res.ok) cache.put(req, res.clone());
+      return res;
+    } catch {
       const cached = await cache.match(req, { ignoreSearch: true });
-      const network = fetch(req)
-        .then(res => {
-          if (res.ok) cache.put(req, res.clone());
-          return res;
-        })
-        .catch(() => cached);
-      return cached || network;
-    }),
-  );
+      return cached || Response.error();
+    }
+  })());
 });

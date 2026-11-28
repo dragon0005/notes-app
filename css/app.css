@@ -254,7 +254,8 @@ dialog.guide {
 }
 dialog.guide[open] { display: flex; flex-direction: column; }
 .guide-tabs { padding: 8px 14px 0; }
-.guide-body { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+.guide-body { display: flex; flex-direction: column; min-height: 0; flex: 1 1 auto; overflow: hidden; }
+.guide-body .guide-rows { flex: 1 1 auto; min-height: 0; }
 .guide-body[hidden] { display: none; }
 #guide-users-text { font-size: 14px; padding-top: 8px; }
 #guide-users-text h3 { margin-top: .4em; }
