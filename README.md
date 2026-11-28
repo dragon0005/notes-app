@@ -3,6 +3,7 @@
 A Markdown note-taking app that runs in the browser (no server) and backs every note up, with full version history, to a **private GitHub repository**.
 
 - **Visual editor:** select text and press a toolbar button to apply bold, italic, underline, cross-out, highlight, headings, bulleted/numbered lists, checklists, quotes, code or links. **Tab** and **Shift+Tab** change a list item's level. Notes are still saved as Markdown, and a **Markdown** mode shows the raw text.
+- **Folders:** the left panel shows Recent notes on top and a folder tree below. Folders can be nested; move notes by drag and drop or with the 📁 button in a note. They're real folders in the notes repo.
 - **Instant local saves:** notes live in the browser's IndexedDB, so the app works offline.
 - **Batched GitHub commits:** a commit is made ~10s after you stop typing, when you press `Ctrl/Cmd+S` or Sync, or when you leave the tab. Each sync is one commit containing all changed notes.
 - **Undo anything:**
@@ -40,11 +41,13 @@ On a device that's already connected, press **📱 Add a device** (bottom left).
 
 ## Notes repo layout
 ```
-notes/<id>.md   active notes (YAML front matter + Markdown body)
-trash/<id>.md   notes in Trash
+notes/<id>.md                 notes with no folder (YAML front matter + Markdown body)
+notes/Work/Projects/<id>.md   a note in the folder Work › Projects
+notes/Work/.keep              marks a folder, so empty folders exist too
+trash/Work/<id>.md            a note in Trash (it remembers its folder for Restore)
 README.md
 ```
-Files are named by a stable ID, so renaming a note doesn't break its history. You can also read and edit notes directly on github.com; the app picks up the changes.
+Files are named by a stable ID, so renaming a note doesn't break its history. Moving a note or renaming a folder moves its files in one commit, and the app's History follows a note across moves. You can also read and edit notes directly on github.com; the app picks up the changes.
 
 ## Good to know
 - Only the token is encrypted. Notes cached in the browser are stored as plain text, like any web app's data, so use the app on devices you trust.
@@ -65,6 +68,7 @@ cd tests && npm install
 npm test                                            # everything
 npm run test:sync                                   # sync engine (two simulated devices) + crypto
 npm run test:editor                                 # visual editor, laptop and phone widths
+npm run test:folders                                # folders, split sidebar, drag and drop (fake GitHub)
 npm run test:guide                                  # Guide panel
 npm run test:device                                 # Add a device (two browser profiles)
 node run.mjs https://dragon0005.github.io/notes-app/  # browser tests against the live site

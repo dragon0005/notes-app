@@ -1,18 +1,21 @@
 import * as store from './store.js';
 import { encryptSecret, decryptSecret, randomCode, formatCode, encryptInvite, decryptInvite } from './crypto.js';
 import { GitHub } from './github.js';
-import { Sync } from './sync.js';
+import { Sync, setFolderOps, keptFolders } from './sync.js';
+import { cleanDir, cleanName, parentDir, baseName, joinDir, isWithin, withAncestors, rebase, prettyDir } from './folders.js';
 import { render, newId } from './markdown.js';
 import { createRichEditor } from './editor.js';
 
 const CONFIG_KEY = 'notes-app:config';
 const MODE_KEY = 'notes-app:mode';
+const SPLIT_KEY = 'notes-app:split';
+const EXPANDED_KEY = 'notes-app:expanded';
 const LOCAL_SAVE_MS = 500;
 const PUSH_IDLE_MS = 10000;
 const PULL_EVERY_MS = 60000;
 const SNAPSHOT_EVERY_MS = 5 * 60000;
 const INVITE_MS = 30 * 60000; // "Add a device" links work for 30 minutes
-const CONTENT = ['title', 'body', 'tags', 'created', 'updated', 'version', 'folder'];
+const CONTENT = ['title', 'body', 'tags', 'created', 'updated', 'version', 'folder', 'dir'];
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -37,6 +40,8 @@ const state = {
   lastSnap: new Map(),
   pushTimer: null,
   status: 'synced',
+  keepDirs: new Set(), // folders that exist as .keep files (see sync.js)
+  expanded: new Set((() => { try { return JSON.parse(localStorage.getItem(EXPANDED_KEY)) || []; } catch { return []; } })()),
 };
 
 // ---------- config ----------
@@ -220,6 +225,7 @@ async function reloadNotes() {
   }
   for (const [id, mem] of state.notes) if (!next.has(id) && state.pending.has(id)) next.set(id, mem);
   state.notes = next;
+  await refreshFolders();
   renderList();
   refreshEditorFromState();
 }
@@ -259,12 +265,33 @@ function touch(n, changes) {
 }
 
 // ---------- list ----------
-function visibleNotes() {
+function matchesQuery(n) {
   const q = state.query.toLowerCase();
+  return !q || `${n.title}\n${n.body}\n${(n.tags || []).join(' ')}`.toLowerCase().includes(q);
+}
+
+function visibleNotes() {
   return [...state.notes.values()]
     .filter(n => !n.pendingDelete && n.folder === (state.view === 'trash' ? 'trash' : 'notes'))
-    .filter(n => !q || `${n.title}\n${n.body}\n${(n.tags || []).join(' ')}`.toLowerCase().includes(q))
+    .filter(matchesQuery)
     .sort((a, b) => (b.updated || '').localeCompare(a.updated || ''));
+}
+
+const noteSnippet = n => (n.body || '').replace(/<[^>]*>/g, '').replace(/\\$/gm, '').replace(/[#>*_`~\-[\]]/g, '').replace(/\s+/g, ' ').trim().slice(0, 90);
+
+function noteRow(n) {
+  const meta = [n.dir ? prettyDir(n.dir) : '', fmtDate(n.updated), (n.tags || []).join(', ')].filter(Boolean).join(' · ');
+  const li = el('li', { className: `note-item${n.id === state.currentId ? ' active' : ''}`, tabIndex: 0 },
+    el('div', { className: 'note-title' },
+      el('span', { textContent: n.title || 'Untitled' }),
+      n.dirty ? el('span', { className: 'dot', title: 'Not yet on GitHub' }) : null),
+    el('div', { className: 'note-snippet muted', textContent: noteSnippet(n) || ' ' }),
+    el('div', { className: 'note-date muted small', textContent: meta }));
+  li.dataset.id = n.id;
+  li.addEventListener('click', () => openNote(n.id));
+  li.addEventListener('keydown', e => { if (e.key === 'Enter') openNote(n.id); });
+  if (n.folder === 'notes') makeDraggable(li, 'note', n.id);
+  return li;
 }
 
 function renderList() {
@@ -274,20 +301,331 @@ function renderList() {
   const notes = visibleNotes();
   if (!notes.length) {
     ul.append(el('li', { className: 'empty-item muted', textContent: state.view === 'trash' ? 'Trash is empty.' : state.query ? 'No matches.' : 'No notes yet.' }));
-    return;
   }
+  for (const n of notes) ul.append(noteRow(n));
+  if (state.view === 'notes') renderTree();
+}
+
+// ---------- folders ----------
+const activeNotes = () => [...state.notes.values()].filter(n => !n.pendingDelete && n.folder === 'notes');
+
+async function refreshFolders() {
+  try { state.keepDirs = await keptFolders(); } catch { state.keepDirs = new Set(); }
+}
+
+/** Every folder: ones with a .keep file, ones holding notes, and all their parents. */
+function allFolders() {
+  const set = new Set();
+  for (const d of state.keepDirs) withAncestors(d).forEach(x => set.add(x));
+  for (const n of activeNotes()) if (n.dir) withAncestors(n.dir).forEach(x => set.add(x));
+  return [...set].sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
+}
+
+const saveExpanded = () => { try { localStorage.setItem(EXPANDED_KEY, JSON.stringify([...state.expanded])); } catch {} };
+const expandTo = dir => { if (dir) withAncestors(dir).forEach(d => state.expanded.add(d)); saveExpanded(); };
+
+function renderTree() {
+  const ul = $('#folder-tree');
+  ul.replaceChildren();
+  const searching = !!state.query;
+  const notes = activeNotes().filter(matchesQuery)
+    .sort((a, b) => (a.title || 'Untitled').localeCompare(b.title || 'Untitled', undefined, { numeric: true, sensitivity: 'base' }));
+  const folders = allFolders();
+  const children = new Map();
+  for (const d of folders) {
+    const p = parentDir(d);
+    if (!children.has(p)) children.set(p, []);
+    children.get(p).push(d);
+  }
+  const byDir = new Map();
   for (const n of notes) {
-    const snippet = (n.body || '').replace(/<[^>]*>/g, '').replace(/\\$/gm, '').replace(/[#>*_`~\-[\]]/g, '').replace(/\s+/g, ' ').trim().slice(0, 90);
-    const li = el('li', { className: `note-item${n.id === state.currentId ? ' active' : ''}`, tabIndex: 0 },
-      el('div', { className: 'note-title' },
-        el('span', { textContent: n.title || 'Untitled' }),
-        n.dirty ? el('span', { className: 'dot', title: 'Not yet on GitHub' }) : null),
-      el('div', { className: 'note-snippet muted', textContent: snippet || ' ' }),
-      el('div', { className: 'note-date muted small', textContent: fmtDate(n.updated) + ((n.tags || []).length ? ` · ${n.tags.join(', ')}` : '') }));
-    li.addEventListener('click', () => openNote(n.id));
-    li.addEventListener('keydown', e => { if (e.key === 'Enter') openNote(n.id); });
-    ul.append(li);
+    const d = n.dir || '';
+    if (!byDir.has(d)) byDir.set(d, []);
+    byDir.get(d).push(n);
   }
+  const countIn = dir => notes.filter(n => n.dir && isWithin(n.dir, dir)).length;
+
+  const addNotes = (dir, depth) => {
+    for (const n of byDir.get(dir) || []) {
+      const li = el('li', { className: `tree-note${n.id === state.currentId ? ' active' : ''}`, tabIndex: 0, role: 'treeitem' },
+        el('span', { className: 'tree-icon', textContent: '📄' }),
+        el('span', { className: 'tree-name', textContent: n.title || 'Untitled' }),
+        n.dirty ? el('span', { className: 'dot', title: 'Not yet on GitHub' }) : null);
+      li.style.setProperty('--depth', depth);
+      li.dataset.id = n.id;
+      li.dataset.dir = dir;
+      li.addEventListener('click', () => openNote(n.id));
+      li.addEventListener('keydown', e => { if (e.key === 'Enter') openNote(n.id); });
+      makeDraggable(li, 'note', n.id);
+      makeDropTarget(li, dir);
+      ul.append(li);
+    }
+  };
+  const addFolder = (dir, depth) => {
+    const count = countIn(dir);
+    if (searching && !count) return;
+    const open = searching || state.expanded.has(dir);
+    const more = el('button', { className: 'tree-more icon', textContent: '⋯', title: 'Folder actions', type: 'button' });
+    more.setAttribute('aria-label', `Actions for folder ${baseName(dir)}`);
+    const li = el('li', { className: 'tree-folder', tabIndex: 0, role: 'treeitem' },
+      el('span', { className: 'tree-caret', textContent: open ? '▾' : '▸' }),
+      el('span', { className: 'tree-icon', textContent: open ? '📂' : '📁' }),
+      el('span', { className: 'tree-name', textContent: baseName(dir) }),
+      el('span', { className: 'tree-count muted small', textContent: count ? String(count) : '' }),
+      more);
+    li.setAttribute('aria-expanded', String(open));
+    li.style.setProperty('--depth', depth);
+    li.dataset.dir = dir;
+    const toggle = () => {
+      if (state.expanded.has(dir)) state.expanded.delete(dir); else state.expanded.add(dir);
+      saveExpanded();
+      renderTree();
+    };
+    li.addEventListener('click', e => { if (!e.target.closest('.tree-more')) toggle(); });
+    li.addEventListener('keydown', e => {
+      if (e.target !== li) return;
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); }
+      if (e.key === 'ArrowRight' && !open) toggle();
+      if (e.key === 'ArrowLeft' && open) toggle();
+    });
+    more.addEventListener('click', e => { e.stopPropagation(); openFolderMenu(dir, more); });
+    makeDraggable(li, 'folder', dir);
+    makeDropTarget(li, dir);
+    ul.append(li);
+    if (open) {
+      for (const c of children.get(dir) || []) addFolder(c, depth + 1);
+      addNotes(dir, depth + 1);
+    }
+  };
+
+  for (const d of children.get('') || []) addFolder(d, 0);
+  addNotes('', 0);
+  if (!ul.children.length) {
+    ul.append(el('li', { className: 'empty-item muted', textContent: searching ? 'No matches.' : 'No folders yet. Press + Folder to make one.' }));
+  }
+}
+
+// Drag and drop: notes onto folders, folders into folders. The tree's empty space = no folder.
+let dragging = null;
+function makeDraggable(li, kind, value) {
+  li.draggable = true;
+  li.addEventListener('dragstart', e => {
+    dragging = { kind, value };
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', kind === 'note' ? (state.notes.get(value)?.title || 'Note') : value);
+    li.classList.add('dragging');
+  });
+  li.addEventListener('dragend', () => {
+    dragging = null;
+    li.classList.remove('dragging');
+    $$('.drop').forEach(x => x.classList.remove('drop'));
+  });
+}
+
+function canDrop(dir) {
+  if (!dragging) return false;
+  if (dragging.kind === 'note') return (state.notes.get(dragging.value)?.dir || '') !== dir;
+  const from = dragging.value;
+  return !isWithin(dir, from) && parentDir(from) !== dir;
+}
+
+function makeDropTarget(node, dir) {
+  node.addEventListener('dragover', e => {
+    if (!canDrop(dir)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.dataTransfer.dropEffect = 'move';
+    $$('.drop').forEach(x => x !== node && x.classList.remove('drop'));
+    node.classList.add('drop');
+  });
+  node.addEventListener('dragleave', e => { if (!node.contains(e.relatedTarget)) node.classList.remove('drop'); });
+  node.addEventListener('drop', e => {
+    if (!canDrop(dir)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    node.classList.remove('drop');
+    const d = dragging;
+    dragging = null;
+    if (d.kind === 'note') moveNotesTo([d.value], dir);
+    else moveFolder(d.value, joinDir(dir, baseName(d.value))).catch(err => alert(err.message));
+  });
+}
+makeDropTarget($('#folder-tree'), '');
+
+/** Moves notes to folder `dir` without changing their "updated" time. */
+async function setNoteDir(n, dir, reason = 'Before move') {
+  if ((n.dir || '') === dir) return;
+  if (state.pending.has(n.id)) await saveNow(n.id);
+  await store.addRevision(n.id, { ...n, reason });
+  Object.assign(n, { dir, version: (n.version || 0) + 1, dirty: true });
+  await saveNow(n.id);
+}
+
+async function moveNotesTo(ids, dir) {
+  for (const id of ids) {
+    const n = state.notes.get(id);
+    if (n) await setNoteDir(n, dir);
+  }
+  expandTo(dir);
+  afterFolderChange();
+}
+
+function afterFolderChange() {
+  renderList();
+  refreshEditorFromState();
+  setStatus('pending');
+  schedulePush();
+}
+
+async function createFolder(dir) {
+  dir = cleanDir(dir);
+  if (!dir) throw new Error('Folder name is empty.');
+  if (!allFolders().includes(dir)) await setFolderOps({ [dir]: 'add' });
+  await refreshFolders();
+  expandTo(parentDir(dir));
+  return dir;
+}
+
+/** Renames or moves a folder: every note and subfolder inside moves with it. */
+async function moveFolder(from, to) {
+  to = cleanDir(to);
+  if (!to || to === from) return;
+  if (isWithin(to, from)) throw new Error('A folder can’t be moved inside itself.');
+  if (allFolders().includes(to)) throw new Error(`There is already a folder called "${prettyDir(to)}".`);
+  for (const n of activeNotes()) if (n.dir && isWithin(n.dir, from)) await setNoteDir(n, rebase(n.dir, from, to));
+  const ops = {};
+  for (const k of state.keepDirs) if (isWithin(k, from)) { ops[k] = 'del'; ops[rebase(k, from, to)] = 'add'; }
+  if (!Object.keys(ops).length) ops[to] = 'add'; // keep the folder even if it was only implied by notes
+  await setFolderOps(ops);
+  await refreshFolders();
+  state.expanded = new Set([...state.expanded].map(d => (isWithin(d, from) ? rebase(d, from, to) : d)));
+  expandTo(parentDir(to));
+  afterFolderChange();
+}
+
+async function deleteFolder(dir) {
+  const inside = activeNotes().filter(n => n.dir && isWithin(n.dir, dir));
+  if (inside.length && !confirm(`Delete folder "${prettyDir(dir)}"?\n\nIts ${inside.length} note${inside.length > 1 ? 's' : ''} (including subfolders) will move to Trash, where you can restore them.`)) return;
+  for (const n of inside) {
+    if (state.pending.has(n.id)) await saveNow(n.id);
+    await store.addRevision(n.id, { ...n, reason: 'Before delete' });
+    Object.assign(n, { folder: 'trash', version: (n.version || 0) + 1, dirty: true });
+    await saveNow(n.id);
+    if (state.currentId === n.id) { state.currentId = null; closeEditor(); }
+  }
+  const ops = {};
+  for (const k of state.keepDirs) if (isWithin(k, dir)) ops[k] = 'del';
+  await setFolderOps(ops);
+  await refreshFolders();
+  afterFolderChange();
+}
+
+// Folder "⋯" menu
+function openFolderMenu(dir, anchor) {
+  const m = $('#folder-menu');
+  m.dataset.dir = dir;
+  m.hidden = false;
+  const r = anchor.getBoundingClientRect();
+  m.style.top = `${Math.max(8, Math.min(r.bottom + 4, innerHeight - m.offsetHeight - 8))}px`;
+  m.style.left = `${Math.max(8, Math.min(r.right - m.offsetWidth, innerWidth - m.offsetWidth - 8))}px`;
+  m.querySelector('button').focus();
+}
+const closeFolderMenu = () => { $('#folder-menu').hidden = true; };
+document.addEventListener('pointerdown', e => {
+  if (!$('#folder-menu').hidden && !e.target.closest('#folder-menu, .tree-more')) closeFolderMenu();
+});
+$('#folder-menu').addEventListener('keydown', e => { if (e.key === 'Escape') closeFolderMenu(); });
+$$('#folder-menu [data-act]').forEach(b => b.addEventListener('click', async () => {
+  const dir = $('#folder-menu').dataset.dir;
+  closeFolderMenu();
+  try {
+    if (b.dataset.act === 'note') { expandTo(dir); await newNote(dir); }
+    if (b.dataset.act === 'sub') {
+      const name = prompt(`Name of the new folder inside "${prettyDir(dir)}":`);
+      if (name != null) { const d = await createFolder(joinDir(dir, cleanName(name))); expandTo(d); afterFolderChange(); }
+    }
+    if (b.dataset.act === 'rename') {
+      const name = prompt('New folder name:', baseName(dir));
+      if (name != null) await moveFolder(dir, joinDir(parentDir(dir), cleanName(name)));
+    }
+    if (b.dataset.act === 'delete') await deleteFolder(dir);
+  } catch (err) {
+    alert(err.message);
+  }
+}));
+
+$('#btn-new-folder').addEventListener('click', async () => {
+  const name = prompt('New folder name (use / for a folder inside another, e.g. Work/Ideas):');
+  if (name == null) return;
+  try { await createFolder(name); afterFolderChange(); } catch (err) { alert(err.message); }
+});
+
+// Folder picker (📁 button in the note)
+function openFolderPicker() {
+  const n = current();
+  if (!n || n.folder === 'trash') return;
+  const ul = $('#folder-pick-list');
+  ul.replaceChildren();
+  const cur = n.dir || '';
+  for (const d of ['', ...allFolders()]) {
+    const depth = d ? d.split('/').length : 0;
+    const b = el('button', { type: 'button', className: `pick${d === cur ? ' active' : ''}` },
+      el('span', { textContent: d ? '📁' : '📄' }), el('span', { textContent: d ? baseName(d) : 'No folder' }));
+    b.style.setProperty('--depth', Math.max(0, depth - 1));
+    b.addEventListener('click', async () => {
+      $('#dlg-folder').close();
+      await moveNotesTo([n.id], d);
+    });
+    ul.append(el('li', {}, b));
+  }
+  $('#folder-new-form').reset();
+  showError('#folder-pick-error', '');
+  $('#dlg-folder').showModal();
+}
+$('#btn-folder').addEventListener('click', openFolderPicker);
+$('#folder-new-form').addEventListener('submit', async ev => {
+  ev.preventDefault();
+  const n = current();
+  try {
+    const dir = await createFolder(ev.target.path.value);
+    $('#dlg-folder').close();
+    if (n) await moveNotesTo([n.id], dir); else afterFolderChange();
+  } catch (err) {
+    showError('#folder-pick-error', err.message);
+  }
+});
+
+// Splitter between Recent and Folders
+function applySplit(f) {
+  f = Math.min(0.85, Math.max(0.15, f));
+  $('#lists').style.setProperty('--split', String(f));
+  return f;
+}
+applySplit(Number(localStorage.getItem(SPLIT_KEY)) || 0.5);
+{
+  const sp = $('#splitter');
+  const save = f => { try { localStorage.setItem(SPLIT_KEY, String(f)); } catch {} };
+  const fromY = y => { const r = $('#lists').getBoundingClientRect(); return (y - r.top) / r.height; };
+  sp.addEventListener('pointerdown', e => {
+    e.preventDefault();
+    sp.setPointerCapture(e.pointerId);
+    sp.classList.add('active');
+  });
+  sp.addEventListener('pointermove', e => { if (sp.hasPointerCapture(e.pointerId)) applySplit(fromY(e.clientY)); });
+  const end = e => {
+    if (!sp.hasPointerCapture(e.pointerId)) return;
+    sp.releasePointerCapture(e.pointerId);
+    sp.classList.remove('active');
+    save(applySplit(fromY(e.clientY)));
+  };
+  sp.addEventListener('pointerup', end);
+  sp.addEventListener('pointercancel', end);
+  sp.addEventListener('dblclick', () => save(applySplit(0.5)));
+  sp.addEventListener('keydown', e => {
+    const f = Number($('#lists').style.getPropertyValue('--split')) || 0.5;
+    if (e.key === 'ArrowUp') { e.preventDefault(); save(applySplit(f - 0.05)); }
+    if (e.key === 'ArrowDown') { e.preventDefault(); save(applySplit(f + 0.05)); }
+  });
 }
 
 function setView(view) {
@@ -295,6 +633,7 @@ function setView(view) {
   $$('#sidebar .tabs button').forEach(b => b.classList.toggle('active', b.dataset.view === view));
   $('#btn-new').hidden = view !== 'notes';
   $('#search').hidden = view === 'deleted';
+  $('#lists').classList.toggle('single', view !== 'notes');
   if (view === 'deleted') loadDeleted(); else renderList();
 }
 
@@ -311,7 +650,7 @@ async function loadDeleted() {
       btn.addEventListener('click', async () => {
         btn.disabled = true;
         const now = new Date().toISOString();
-        const n = { id: it.id, ...it.note, folder: 'notes', updated: now, version: 1, dirty: true, baseSha: null, basePath: null };
+        const n = { id: it.id, ...it.note, folder: 'notes', dir: it.dir || '', updated: now, version: 1, dirty: true, baseSha: null, basePath: null };
         await store.putNote(n);
         state.notes.set(n.id, n);
         btn.textContent = 'Recovered';
@@ -347,6 +686,7 @@ const rich = {
     onChange: md => {
       const n = current();
       if (!n || n.folder === 'trash' || rich.noteId !== n.id) return;
+      if (md === rich.md) return; // nothing actually changed
       rich.md = md;
       touch(n, { body: md });
       $('#saved-at').textContent = 'Not yet on GitHub';
@@ -391,6 +731,9 @@ function refreshEditorFromState(force = false) {
   $('#btn-trash').hidden = inTrash;
   $('#btn-restore').hidden = !inTrash;
   $('#btn-purge').hidden = !inTrash;
+  $('#folder-label').textContent = prettyDir(n.dir || '');
+  $('#btn-folder').disabled = inTrash;
+  $('#btn-folder').title = inTrash ? `In folder ${prettyDir(n.dir || '')} (restore the note to move it)` : 'Move to a folder';
   $('#saved-at').textContent = n.dirty ? 'Not yet on GitHub' : `Saved ${fmtDate(n.updated)}`;
 }
 
@@ -440,10 +783,10 @@ $('#body').addEventListener('keydown', e => {
   }
 });
 
-async function newNote() {
+async function newNote(dir = '') {
   if (state.view !== 'notes') setView('notes');
   const now = new Date().toISOString();
-  const n = { id: newId(), title: '', body: '', tags: [], created: now, updated: now, folder: 'notes', version: 1, dirty: true, baseSha: null, basePath: null };
+  const n = { id: newId(), title: '', body: '', tags: [], created: now, updated: now, folder: 'notes', dir, version: 1, dirty: true, baseSha: null, basePath: null };
   await store.putNote(n);
   state.notes.set(n.id, n);
   state.query = '';
@@ -533,9 +876,9 @@ async function loadHistory(src) {
       if (!n.basePath && !n.baseSha) {
         hist.items = [];
       } else {
-        hist.items = (await state.sync.noteHistory(n.id)).map(c => ({
+        hist.items = (await state.sync.noteHistory(n.id, [n.basePath, ...(n.pastPaths || [])])).map(c => ({
           label: c.message.split('\n')[0], date: c.date, url: c.url,
-          load: () => state.sync.versionAt(n.id, c.sha),
+          load: () => state.sync.versionAt(n.id, c.sha, [c.path, ...c.paths]),
         }));
       }
     } else {
@@ -816,7 +1159,7 @@ function openGuide() {
 $('#btn-guide').addEventListener('click', openGuide);
 $('#btn-guide-mobile').addEventListener('click', openGuide);
 $('#dlg-guide').addEventListener('keydown', e => { if (e.key === 'Escape') $('#dlg-guide').close(); });
-$('#btn-new').addEventListener('click', newNote);
+$('#btn-new').addEventListener('click', () => newNote());
 $('#btn-sync').addEventListener('click', () => syncNow());
 $('#btn-history').addEventListener('click', openHistory);
 $('#btn-trash').addEventListener('click', () => moveNote(state.currentId, 'trash'));

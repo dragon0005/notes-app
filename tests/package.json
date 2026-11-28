@@ -7,6 +7,7 @@
     "test": "node run.mjs",
     "test:sync": "node sync.test.mjs",
     "test:editor": "node editor.test.mjs",
+    "test:folders": "node folders.test.mjs",
     "test:device": "node device.test.mjs",
     "test:guide": "node guide.test.mjs"
   },

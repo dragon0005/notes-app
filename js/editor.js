@@ -94,7 +94,9 @@ export function createRichEditor(mount, toolbar, { onChange, placeholder }) {
     },
     setEditable(on) {
       editable = on;
-      editor.setEditable(on);
+      // false = don't fire an "update" (Tiptap does by default), which would
+      // re-save an unchanged note every time the editor is refreshed.
+      if (editor.isEditable !== on) editor.setEditable(on, false);
       refreshToolbar();
     },
     focus() {

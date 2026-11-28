@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
 const dir = path.dirname(fileURLToPath(import.meta.url));
-const files = ['sync.test.mjs', 'editor.test.mjs', 'guide.test.mjs', 'device.test.mjs'];
+const files = ['sync.test.mjs', 'editor.test.mjs', 'folders.test.mjs', 'guide.test.mjs', 'device.test.mjs'];
 const failed = [];
 for (const f of files) {
   console.log(`\n=== ${f}`);

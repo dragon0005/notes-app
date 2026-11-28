@@ -81,7 +81,27 @@
           <button data-view="deleted" title="Permanently deleted notes recoverable from GitHub history">Recover</button>
         </nav>
       </div>
-      <ul id="note-list" class="note-list"></ul>
+      <div id="lists" class="lists">
+        <section class="pane pane-recent" aria-label="Recently changed notes">
+          <h3 class="pane-title" id="recent-title">Recent</h3>
+          <ul id="note-list" class="note-list"></ul>
+        </section>
+        <div id="splitter" class="splitter" role="separator" aria-orientation="horizontal" aria-label="Drag to resize Recent and Folders" tabindex="0" title="Drag to resize (double-click to reset)"></div>
+        <section id="pane-folders" class="pane pane-folders" aria-label="Folders">
+          <header class="pane-title">
+            <span>Folders</span>
+            <span class="spacer"></span>
+            <button id="btn-new-folder" class="small-btn" title="Create a folder">+ Folder</button>
+          </header>
+          <ul id="folder-tree" class="tree" role="tree" aria-label="Folders and notes"></ul>
+        </section>
+      </div>
+      <div id="folder-menu" class="menu" role="menu" hidden>
+        <button role="menuitem" data-act="note">📝 New note here</button>
+        <button role="menuitem" data-act="sub">📁 New subfolder</button>
+        <button role="menuitem" data-act="rename">✏️ Rename</button>
+        <button role="menuitem" data-act="delete" class="danger-text">🗑 Delete folder</button>
+      </div>
       <footer class="sidebar-footer">
         <button id="btn-guide" title="How to format notes">📖 Guide</button>
         <button id="btn-add-device" title="Set up this app on another phone or computer">📱 <span class="long">Add a device</span><span class="short">Add device</span></button>
@@ -108,7 +128,10 @@
         </header>
         <div class="meta-fields">
           <input id="title" class="title-input" placeholder="Title" aria-label="Title">
-          <input id="tags" class="tags-input" placeholder="tags, comma separated" aria-label="Tags">
+          <div class="meta-row">
+            <button id="btn-folder" class="folder-btn" title="Move to a folder">📁 <span id="folder-label">No folder</span></button>
+            <input id="tags" class="tags-input" placeholder="tags, comma separated" aria-label="Tags">
+          </div>
         </div>
         <div id="toolbar" class="toolbar" role="toolbar" aria-label="Formatting"></div>
         <div id="panes" class="panes mode-visual">
@@ -168,6 +191,8 @@
           <p>In a list, press <kbd>Tab</kbd> to move an item one level deeper and <kbd>Shift</kbd>+<kbd>Tab</kbd> to move it back. On a phone, use the ⇥ and ⇤ buttons. Click a checkbox to tick it.</p>
           <h4>Shortcuts</h4>
           <p><kbd>⌘/Ctrl</kbd>+<kbd>B</kbd> bold · <kbd>⌘/Ctrl</kbd>+<kbd>I</kbd> italic · <kbd>⌘/Ctrl</kbd>+<kbd>U</kbd> underline · <kbd>⌘/Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd> cross out · <kbd>⌘/Ctrl</kbd>+<kbd>Z</kbd> undo · <kbd>⌘/Ctrl</kbd>+<kbd>S</kbd> sync now</p>
+          <h4>Folders</h4>
+          <p>The left panel shows <b>Recent</b> notes on top and your <b>Folders</b> below; drag the handle between them to resize. Press <b>+ Folder</b> to make one (type <code>Work/Ideas</code> for a folder inside another). Move a note by dragging it onto a folder, or with the 📁 button under the note's title. A folder's <b>⋯</b> button can add a note or subfolder, rename it, or delete it (its notes go to Trash). Folders are real folders in your GitHub notes repo.</p>
           <h4>Typing it yourself (Markdown)</h4>
           <p class="muted small">In <b>Markdown</b> mode (or on github.com) formatting is written with symbols. Type the left side; it shows like the right side. Typing these in Visual mode also works, e.g. <code>**text**</code> or <code>- </code> at the start of a line.</p>
         </section>
@@ -175,6 +200,23 @@
     </div>
     <div id="guide-users" class="guide-body" hidden>
       <article id="guide-users-text" class="guide-rows markdown"></article>
+    </div>
+  </dialog>
+
+  <!-- Folder picker -->
+  <dialog id="dlg-folder">
+    <header class="bar">
+      <strong>Move to folder</strong>
+      <span class="spacer"></span>
+      <button class="icon" data-close aria-label="Close">✕</button>
+    </header>
+    <div class="folder-pick">
+      <ul id="folder-pick-list" class="pick-list"></ul>
+      <form id="folder-new-form" class="folder-new">
+        <input name="path" placeholder="New folder, e.g. Work/Ideas" aria-label="New folder" autocomplete="off">
+        <button type="submit">Create &amp; move</button>
+      </form>
+      <p class="error small" id="folder-pick-error" hidden></p>
     </div>
   </dialog>
 

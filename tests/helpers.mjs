@@ -50,7 +50,7 @@ export function checker() {
   let failures = 0;
   const check = async (name, fn) => {
     try { await fn(); console.log('ok  ', name); }
-    catch (e) { failures++; console.log('FAIL', name, '\n     ', e.message.split('\n').slice(0, 30).join('\n      ')); }
+    catch (e) { failures++; const at = (e.stack || '').split('\n').find(l => /\.test\.mjs:/.test(l)); console.log('FAIL', name, '\n     ', e.message.split('\n').slice(0, 30).join('\n      ') + (at ? '\n       ' + at.trim() : '')); }
   };
   const finish = () => { console.log(failures ? `${failures} FAILED` : 'ALL PASSED'); process.exitCode = failures ? 1 : 0; };
   return { check, finish };

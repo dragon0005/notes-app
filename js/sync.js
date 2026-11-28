@@ -7,26 +7,54 @@
 import * as store from './store.js';
 import { serialize, parse, newId } from './markdown.js';
 import { gitBlobSha } from './github.js';
+import { notePath, keepPath } from './folders.js';
 
-const NOTE_RE = /^(notes|trash)\/([^/]+)\.md$/;
+// notes/<id>.md, notes/Work/Projects/<id>.md, trash/Work/<id>.md → [_, location, dir, id]
+export const NOTE_RE = /^(notes|trash)\/(?:(.+)\/)?([^/]+)\.md$/;
+// notes/Work/.keep marks a folder (git can't store empty folders) → [_, dir]
+export const KEEP_RE = /^notes\/(.+)\/\.keep$/;
 const FOLDERS = ['notes', 'trash'];
+const MAX_HISTORY_PATHS = 20;
+
+const addPastPath = (n, path) => {
+  if (!path || path === n.basePath) return;
+  n.pastPaths = [...new Set([...(n.pastPaths || []), n.basePath].filter(Boolean))].filter(p => p !== path);
+};
 const README = `# Notes
 
 Backup of my notes, managed by the notes app.
 
-- \`notes/\` — active notes (one Markdown file per note)
+- \`notes/\` — active notes (one Markdown file per note; subfolders are the app's folders)
 - \`trash/\` — deleted notes (restorable from the app)
 
 Every change is a commit, so any version can be recovered from history.
 `;
 
+/** Queues creating ('add') or removing ('del') folders' .keep files for the next push. */
+export async function setFolderOps(changes) {
+  const ops = (await store.getMeta('folderOps')) || {};
+  Object.assign(ops, changes);
+  await store.setMeta('folderOps', ops);
+}
+
+/** Folders known from GitHub (.keep files), adjusted by this device's unpushed folder changes. */
+export async function keptFolders() {
+  const meta = (await store.getMeta('remote')) || { files: {} };
+  const ops = (await store.getMeta('folderOps')) || {};
+  const set = new Set();
+  for (const p of Object.keys(meta.files)) { const m = KEEP_RE.exec(p); if (m) set.add(m[1]); }
+  for (const [dir, op] of Object.entries(ops)) { if (op === 'add') set.add(dir); else set.delete(dir); }
+  return set;
+}
+
 const stamp = () => new Date().toISOString().slice(0, 16).replace('T', ' ');
 
 function applyRemote(n, r, text) {
   const p = parse(text, n.id);
+  addPastPath(n, r.path);
   Object.assign(n, {
     title: p.title, body: p.body, tags: p.tags, created: p.created, updated: p.updated,
-    folder: r.folder, baseSha: r.sha, basePath: r.path,
+    folder: r.folder, dir: r.dir, baseSha: r.sha, basePath: r.path,
     dirty: false, pendingDelete: false, version: (n.version || 0) + 1,
   });
   return n;
@@ -38,7 +66,7 @@ function commitMessage(summary) {
     const s = (t || 'Untitled').replace(/\s+/g, ' ').trim() || 'Untitled';
     return s.length > 50 ? `${s.slice(0, 47)}...` : s;
   };
-  const parts = summary.slice(0, 4).map(([verb, title]) => `${verb} "${short(title)}"`);
+  const parts = summary.slice(0, 4).map(([verb, title, suffix]) => `${verb} "${short(title)}"${suffix || ''}`);
   if (summary.length > 4) parts.push(`and ${summary.length - 4} more`);
   return parts.join(', ');
 }
@@ -63,7 +91,12 @@ export class Sync extends EventTarget {
 
   sync() { return this.run(() => this._sync()); }
 
-  async hasDirty() { return (await store.allNotes()).some(n => n.dirty); }
+  async hasDirty() {
+    return (await store.allNotes()).some(n => n.dirty) || Object.keys((await store.getMeta('folderOps')) || {}).length > 0;
+  }
+
+  setFolderOps(changes) { return setFolderOps(changes); }
+  keptFolders() { return keptFolders(); }
 
   async _sync() {
     this.emit('status', { state: 'syncing' });
@@ -104,11 +137,12 @@ export class Sync extends EventTarget {
     const remote = new Map();
     for (const e of tree.tree) {
       if (e.type !== 'blob') continue;
+      if (KEEP_RE.test(e.path)) { files[e.path] = e.sha; continue; }
       const m = NOTE_RE.exec(e.path);
       if (!m) continue;
       files[e.path] = e.sha;
-      const prev = remote.get(m[2]);
-      if (!prev || m[1] === 'notes') remote.set(m[2], { path: e.path, sha: e.sha, folder: m[1] });
+      const prev = remote.get(m[3]);
+      if (!prev || m[1] === 'notes') remote.set(m[3], { path: e.path, sha: e.sha, folder: m[1], dir: m[2] || '' });
     }
 
     const locals = new Map((await store.allNotes()).map(n => [n.id, n]));
@@ -122,12 +156,13 @@ export class Sync extends EventTarget {
         continue;
       }
       if (l.baseSha === r.sha) {
-        // Content unchanged remotely; it may have moved (trash/restore on another device).
+        // Content unchanged remotely; it may have moved (trash/restore/folder move on another device).
         if (l.basePath !== r.path) {
           await store.updateNote(id, n => {
             if (!n) return;
+            addPastPath(n, r.path);
             n.basePath = r.path;
-            if (!n.dirty) n.folder = r.folder;
+            if (!n.dirty) { n.folder = r.folder; n.dir = r.dir; }
             return n;
           });
         }
@@ -145,6 +180,7 @@ export class Sync extends EventTarget {
       if ((await gitBlobSha(serialize(l))) === r.sha) {
         await store.updateNote(id, n => {
           if (!n) return;
+          addPastPath(n, r.path);
           n.baseSha = r.sha;
           n.basePath = r.path;
           if (n.version === l.version) n.dirty = false;
@@ -159,6 +195,7 @@ export class Sync extends EventTarget {
         id: newId(),
         title: `${l.title || 'Untitled'} (conflict ${stamp()})`,
         folder: 'notes',
+        dir: l.dir || '', pastPaths: [],
         baseSha: null, basePath: null, dirty: true, pendingDelete: false, version: 1,
         created: new Date().toISOString(),
       };
@@ -186,7 +223,8 @@ export class Sync extends EventTarget {
 
   async _push() {
     const dirty = (await store.allNotes()).filter(n => n.dirty);
-    if (!dirty.length) return false;
+    const ops = (await store.getMeta('folderOps')) || {};
+    if (!dirty.length && !Object.keys(ops).length) return false;
     const meta = await store.getMeta('remote');
     const head = meta.commit;
     const files = { ...meta.files };
@@ -196,8 +234,17 @@ export class Sync extends EventTarget {
     const summary = [];
     const del = path => ({ path, mode: '100644', type: 'blob', sha: null });
 
+    const keeps = [];
+    const folderSummary = []; // listed after the notes in the commit message
+    for (const [dir, op] of Object.entries(ops)) {
+      const path = keepPath(dir);
+      if (op === 'add' && !files[path]) { entries.push({ path, mode: '100644', type: 'blob', content: '' }); folderSummary.push(['Create folder', dir]); }
+      if (op === 'del' && files[path]) { entries.push(del(path)); folderSummary.push(['Delete folder', dir]); }
+      keeps.push([dir, op, path]);
+    }
+
     for (const n of dirty) {
-      const path = `${n.folder}/${n.id}.md`;
+      const path = notePath({ ...n, dir: n.dir || '' });
       const existsRemote = n.basePath && files[n.basePath];
       if (n.pendingDelete) {
         if (existsRemote) { entries.push(del(n.basePath)); summary.push(['Delete', n.title]); }
@@ -209,8 +256,10 @@ export class Sync extends EventTarget {
       if (existsRemote && n.basePath !== path) entries.push(del(n.basePath));
       if (sha !== files[path] || (existsRemote && n.basePath !== path)) {
         entries.push({ path, mode: '100644', type: 'blob', content: text });
-        const verb = !existsRemote ? 'Create' : n.basePath !== path ? (n.folder === 'trash' ? 'Trash' : 'Restore') : 'Update';
-        summary.push([verb, n.title]);
+        const moved = existsRemote && n.basePath !== path;
+        const sameArea = moved && n.basePath.split('/')[0] === n.folder;
+        const verb = !existsRemote ? 'Create' : !moved ? 'Update' : sameArea ? 'Move' : n.folder === 'trash' ? 'Trash' : 'Restore';
+        summary.push([verb, n.title, verb === 'Move' ? ` to ${n.dir ? n.dir : 'top level'}` : '']);
       }
       results.push({ n, sha, path });
     }
@@ -218,17 +267,26 @@ export class Sync extends EventTarget {
     if (entries.length) {
       const commit = await this.gh.getCommit(head);
       const tree = await this.gh.createTree(commit.tree.sha, entries);
-      const c = await this.gh.createCommit(commitMessage(summary), tree.sha, [head]);
+      const c = await this.gh.createCommit(commitMessage([...summary, ...folderSummary]), tree.sha, [head]);
       await this.gh.updateRef(this.branch, c.sha);
       for (const e of entries) if (e.sha === null) delete files[e.path];
       for (const r of results) if (!r.deleted) files[r.path] = r.sha;
+      const emptySha = await gitBlobSha('');
+      for (const [, op, path] of keeps) if (op === 'add') files[path] = emptySha;
       await store.setMeta('remote', { commit: c.sha, files });
+    }
+    // Clear the folder changes we just pushed (unless they changed again meanwhile).
+    if (keeps.length) {
+      const now = (await store.getMeta('folderOps')) || {};
+      for (const [dir, op] of keeps) if (now[dir] === op) delete now[dir];
+      await store.setMeta('folderOps', now);
     }
 
     for (const r of results) {
       await store.updateNote(r.n.id, n => {
         if (!n) return;
         if (r.deleted) return n.pendingDelete ? store.DELETE : undefined;
+        addPastPath(n, r.path);
         n.baseSha = r.sha;
         n.basePath = r.path;
         if (n.version === r.n.version) n.dirty = false;
@@ -240,23 +298,44 @@ export class Sync extends EventTarget {
 
   // ---- History (read-only GitHub queries) ----
 
-  async noteHistory(id) {
-    const lists = await Promise.all(FOLDERS.map(f =>
-      this.gh.listCommits({ path: `${f}/${id}.md`, perPage: 100 }).catch(() => [])));
+  // Every commit that touched the note, following it across moves between folders
+  // (like `git log --follow`): start from the paths we know, then for the oldest
+  // commit on each path ask GitHub whether the file was renamed from somewhere else.
+  async noteHistory(id, knownPaths = []) {
+    let round = [...new Set([...knownPaths, `notes/${id}.md`, `trash/${id}.md`].filter(Boolean))];
+    const done = new Set();
     const seen = new Map();
-    for (const c of lists.flat()) {
-      if (!seen.has(c.sha)) {
-        seen.set(c.sha, { sha: c.sha, message: c.commit.message, date: c.commit.author?.date || c.commit.committer?.date, url: c.html_url });
-      }
+    while (round.length && done.size < MAX_HISTORY_PATHS) {
+      round.forEach(p => done.add(p));
+      const found = await Promise.all(round.map(async path => {
+        const list = await this.gh.listCommits({ path, perPage: 100 }).catch(() => []);
+        for (const c of list) {
+          if (!seen.has(c.sha)) {
+            seen.set(c.sha, { sha: c.sha, path, message: c.commit.message, date: c.commit.author?.date || c.commit.committer?.date, url: c.html_url });
+          }
+        }
+        const oldest = list[list.length - 1];
+        if (!oldest) return null;
+        const d = await this.gh.getCommitDetail(oldest.sha).catch(() => null);
+        return d?.files?.find(f => f.filename === path && f.previous_filename)?.previous_filename || null;
+      }));
+      round = [...new Set(found.filter(p => p && !done.has(p)))];
     }
-    return [...seen.values()].sort((a, b) => b.date.localeCompare(a.date));
+    const items = [...seen.values()].sort((a, b) => b.date.localeCompare(a.date));
+    const paths = [...done];
+    for (const it of items) it.paths = paths;
+    return items;
   }
 
-  // Note content at a commit, or null if the note didn't exist there.
-  async versionAt(id, sha) {
-    for (const f of FOLDERS) {
-      const text = await this.gh.getFileAt(`${f}/${id}.md`, sha);
-      if (text != null) return { ...parse(text, id), folder: f };
+  // Note content at a commit, or null if the note didn't exist there. Tries `path`
+  // first, then the other paths the note has had.
+  async versionAt(id, sha, paths = []) {
+    const tries = [...new Set([...paths, ...FOLDERS.map(f => `${f}/${id}.md`)])];
+    for (const p of tries) {
+      const m = NOTE_RE.exec(p);
+      if (!m || m[3] !== id) continue;
+      const text = await this.gh.getFileAt(p, sha);
+      if (text != null) return { ...parse(text, id), folder: m[1], dir: m[2] || '' };
     }
     return null;
   }
@@ -265,7 +344,7 @@ export class Sync extends EventTarget {
   async recentlyDeleted(existingIds) {
     const meta = (await store.getMeta('remote')) || { files: {} };
     const present = new Set(existingIds);
-    for (const p of Object.keys(meta.files)) present.add(NOTE_RE.exec(p)?.[2]);
+    for (const p of Object.keys(meta.files)) present.add(NOTE_RE.exec(p)?.[3]);
 
     const lists = await Promise.all(FOLDERS.map(f => this.gh.listCommits({ path: f, perPage: 15 }).catch(() => [])));
     const commits = [...new Map(lists.flat().map(c => [c.sha, c])).values()]
@@ -278,8 +357,8 @@ export class Sync extends EventTarget {
       if (!parent) continue;
       for (const f of d.files || []) {
         const m = NOTE_RE.exec(f.filename);
-        if (f.status !== 'removed' || !m || present.has(m[2]) || found.has(m[2])) continue;
-        found.set(m[2], { id: m[2], path: f.filename, parent, deletedAt: c.commit.author?.date });
+        if (f.status !== 'removed' || !m || present.has(m[3]) || found.has(m[3])) continue;
+        found.set(m[3], { id: m[3], dir: m[2] || '', path: f.filename, parent, deletedAt: c.commit.author?.date });
       }
     }
     const items = [...found.values()].slice(0, 25);
