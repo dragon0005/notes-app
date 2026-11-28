@@ -285,7 +285,8 @@ function noteRow(n) {
     el('div', { className: 'note-title' },
       el('span', { textContent: n.title || 'Untitled' }),
       n.dirty ? el('span', { className: 'dot', title: 'Not yet on GitHub' }) : null),
-    el('div', { className: 'note-snippet muted', textContent: noteSnippet(n) || ' ' }),
+    // Recent shows just the title and details; Trash also shows the start of the text.
+    state.view === 'trash' ? el('div', { className: 'note-snippet muted', textContent: noteSnippet(n) || ' ' }) : null,
     el('div', { className: 'note-date muted small', textContent: meta }));
   li.dataset.id = n.id;
   li.addEventListener('click', () => openNote(n.id));

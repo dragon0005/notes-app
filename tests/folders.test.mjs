@@ -79,6 +79,7 @@ for (const [w, h] of [[1280, 860], [390, 800]]) {
     assert.ok(Math.abs(r - f) < 30, `heights ${r} / ${f}`);
     const meta = await p.$eval('#note-list .note-item[data-id="b"] .note-date', e => e.textContent);
     assert.match(meta, /^Work › Projects · /);
+    assert.equal(await p.$$eval('#note-list .note-snippet', l => l.length), 0, 'Recent shows no first line');
   });
 
   await check('dragging the handle resizes the halves, and it is remembered', async () => {
