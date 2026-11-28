@@ -72,14 +72,16 @@ for (const [w, h] of [[1280, 860], [390, 800]]) {
   };
 
   await check('sidebar shows Recent on top and Folders below, about half each', async () => {
-    const recent = await p.$$eval('#note-list .note-item .note-title span:first-child', l => l.map(x => x.textContent));
+    const recent = await p.$$eval('#note-list .note-item .note-name', l => l.map(x => x.textContent));
     assert.deepEqual(recent, ['Groceries', 'Sprint plan', 'Team notes', 'Pasta', 'Ideas']);
     assert.deepEqual(await tree(), ['📁Empty', '📁Recipes', '📁Work', 'Groceries', 'Ideas']);
     const [r, f] = await p.$$eval('.pane-recent, .pane-folders', ps => ps.map(x => x.getBoundingClientRect().height));
     assert.ok(Math.abs(r - f) < 30, `heights ${r} / ${f}`);
-    const meta = await p.$eval('#note-list .note-item[data-id="b"] .note-date', e => e.textContent);
-    assert.match(meta, /^Work › Projects · /);
-    assert.equal(await p.$$eval('#note-list .note-snippet', l => l.length), 0, 'Recent shows no first line');
+    const row = await p.$eval('#note-list .note-item[data-id="b"]', e => ({ tip: e.title, when: e.querySelector('.note-when').textContent, h: e.getBoundingClientRect().height }));
+    assert.match(row.tip, /^Work › Projects · /, 'folder and full date in the tooltip');
+    assert.ok(row.when.length > 0 && row.when.length <= 14, `short date: ${row.when}`);
+    assert.ok(row.h <= 40, `one compact line, height ${row.h}`);
+    assert.equal(await p.$$eval('#note-list .note-snippet, #note-list .note-date', l => l.length), 0, 'Recent shows no preview or details line');
   });
 
   await check('dragging the handle resizes the halves, and it is remembered', async () => {
@@ -121,7 +123,7 @@ for (const [w, h] of [[1280, 860], [390, 800]]) {
     const msg = await syncNow();
     assert.match(msg, /^Move "Groceries" to Recipes$/);
     assert.ok(repo.text('notes/Recipes/a.md') && repo.text('notes/a.md') === undefined);
-    const recentTop = await p.$eval('#note-list .note-item .note-title span', e => e.textContent);
+    const recentTop = await p.$eval('#note-list .note-item .note-name', e => e.textContent);
     assert.equal(recentTop, 'Groceries', 'moving keeps its place in Recent (updated time unchanged)');
   });
 

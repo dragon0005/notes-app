@@ -506,3 +506,9 @@ dialog.guide[open] { display: flex; flex-direction: column; }
   .splitter::after { top: 5px; }
   .tree-folder, .tree-note { min-height: 38px; }
 }
+
+/* compact Recent rows: title + short date on one line */
+.note-item.compact { display: flex; align-items: center; gap: 6px; padding: 5px 10px; min-height: 30px; font-size: 14px; }
+.note-item.compact .note-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.note-item.compact .note-when { flex: none; font-size: 12px; }
+@media (max-width: 760px) { .note-item.compact { min-height: 38px; } }

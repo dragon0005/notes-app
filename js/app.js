@@ -279,7 +279,31 @@ function visibleNotes() {
 
 const noteSnippet = n => (n.body || '').replace(/<[^>]*>/g, '').replace(/\\$/gm, '').replace(/[#>*_`~\-[\]]/g, '').replace(/\s+/g, ' ').trim().slice(0, 90);
 
+// Short date for the compact Recent list: time today, "Nov 27" this year, else "Nov 27, 2025".
+function shortDate(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  const now = new Date();
+  if (d.toDateString() === now.toDateString()) return d.toLocaleTimeString(undefined, { timeStyle: 'short' });
+  return d.toLocaleDateString(undefined, d.getFullYear() === now.getFullYear() ? { month: 'short', day: 'numeric' } : { dateStyle: 'medium' });
+}
+
+// Recent: one line per note (title + short date); folder, tags and full date in the tooltip.
+function recentRow(n) {
+  const details = [n.dir ? prettyDir(n.dir) : 'No folder', fmtDate(n.updated), (n.tags || []).join(', ')].filter(Boolean).join(' · ');
+  const li = el('li', { className: `note-item compact${n.id === state.currentId ? ' active' : ''}`, tabIndex: 0, title: details },
+    el('span', { className: 'note-name', textContent: n.title || 'Untitled' }),
+    n.dirty ? el('span', { className: 'dot', title: 'Not yet on GitHub' }) : null,
+    el('span', { className: 'note-when muted', textContent: shortDate(n.updated) }));
+  li.dataset.id = n.id;
+  li.addEventListener('click', () => openNote(n.id));
+  li.addEventListener('keydown', e => { if (e.key === 'Enter') openNote(n.id); });
+  makeDraggable(li, 'note', n.id);
+  return li;
+}
+
 function noteRow(n) {
+  if (state.view === 'notes') return recentRow(n);
   const meta = [n.dir ? prettyDir(n.dir) : '', fmtDate(n.updated), (n.tags || []).join(', ')].filter(Boolean).join(' · ');
   const li = el('li', { className: `note-item${n.id === state.currentId ? ' active' : ''}`, tabIndex: 0 },
     el('div', { className: 'note-title' },

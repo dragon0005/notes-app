@@ -2,7 +2,7 @@
 // Network-first: when online you always get the latest deployed files (bypassing
 // the browser's HTTP cache, which GitHub Pages sets to 10 minutes); the cache is
 // only used when offline. Bump CACHE when shipping changes.
-const CACHE = 'notes-app-v9';
+const CACHE = 'notes-app-v10';
 const ASSETS = [
   './',
   'index.html',
