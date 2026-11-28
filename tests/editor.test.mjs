@@ -100,6 +100,8 @@ for (const [w, h] of [[1280, 860], [390, 800]]) {
     assert.deepEqual(tags, [], 'missing in visual: ' + tags);
     const h1Line = await p.$eval('#rich .ProseMirror h1', e => { const c = getComputedStyle(e); return [c.borderBottomStyle, c.textDecorationLine]; });
     assert.deepEqual(h1Line, ['none', 'none'], 'H1 must not be underlined');
+    const weights = await p.$$eval('#rich .ProseMirror h1, #rich .ProseMirror h2', l => l.map(e => getComputedStyle(e).fontWeight));
+    assert.deepEqual(weights, ['400', '400'], 'headings must not be bold');
     await p.screenshot({ path: path.join(SHOTS, `editor-${w}.png`) });
     // no edit made in Visual → stored text unchanged
     const m = await md(); assert.equal(m, sample);
