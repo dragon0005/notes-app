@@ -708,6 +708,7 @@ function closeEditor() {
 const rich = {
   api: createRichEditor($('#rich'), $('#toolbar'), {
     placeholder: 'Start writing…',
+    onShiftTabOut: () => $('#title').focus(),
     onChange: md => {
       const n = current();
       if (!n || n.folder === 'trash' || rich.noteId !== n.id) return;
@@ -790,8 +791,12 @@ function onMetaInput() {
 let listTimer;
 $('#title').addEventListener('input', onMetaInput);
 $('#tags').addEventListener('input', onMetaInput);
+// Enter or Tab in the title jumps straight into the note text (skipping folder, tags and toolbar).
 $('#title').addEventListener('keydown', e => {
-  if (e.key === 'Enter') { e.preventDefault(); if (mode() === 'visual') rich.api.focus(); else $('#body').focus(); }
+  if (e.key === 'Enter' || (e.key === 'Tab' && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey)) {
+    e.preventDefault();
+    if (mode() === 'visual') rich.api.focus(); else $('#body').focus();
+  }
 });
 $('#body').addEventListener('input', () => {
   const n = current();
@@ -802,6 +807,7 @@ $('#body').addEventListener('input', () => {
   listTimer = setTimeout(renderList, 150);
 });
 $('#body').addEventListener('keydown', e => {
+  if (e.key === 'Tab' && e.shiftKey && !e.metaKey && !e.ctrlKey) { e.preventDefault(); $('#title').focus(); return; }
   if (e.key === 'Tab' && !e.shiftKey && !e.metaKey && !e.ctrlKey) {
     e.preventDefault();
     document.execCommand('insertText', false, '  ');

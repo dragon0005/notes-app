@@ -118,6 +118,31 @@ for (const [w, h] of [[1280, 860], [390, 800]]) {
     await p.screenshot({ path: path.join(SHOTS, 'editor-phone-toolbar.png') });
   });
 
+  await check('Tab in the title jumps to the note text; Shift+Tab goes back', async () => {
+    await p.$eval('#btn-back', e => e.click()); // phones: back to the list (no-op on wide screens)
+    await p.click('#sidebar .tabs [data-view=notes]');
+    await p.click('#btn-new'); await sleep(300);
+    await p.type('#title', 'Tab test');
+    await p.keyboard.press('Tab');
+    assert.ok(await p.evaluate(() => !!document.activeElement.closest('#rich')), 'focus should be in the note text');
+    await p.keyboard.type('typed after tab');
+    assert.equal(await p.$eval('#tags', e => e.value), '', 'nothing typed into tags');
+    assert.match(await md(), /^typed after tab$/m);
+    await p.focus('#rich .ProseMirror'); // md() clicked the mode buttons; put the cursor back in the note
+    await p.keyboard.down('Shift'); await p.keyboard.press('Tab'); await p.keyboard.up('Shift');
+    assert.equal(await p.evaluate(() => document.activeElement.id), 'title');
+  });
+
+  await check('same in Markdown mode', async () => {
+    await p.click('[data-mode=markdown]');
+    await p.focus('#title');
+    await p.keyboard.press('Tab');
+    assert.equal(await p.evaluate(() => document.activeElement.id), 'body');
+    await p.keyboard.down('Shift'); await p.keyboard.press('Tab'); await p.keyboard.up('Shift');
+    assert.equal(await p.evaluate(() => document.activeElement.id), 'title');
+    await p.click('[data-mode=visual]');
+  });
+
   await check('no page errors', async () => assert.deepEqual(errs, []));
   await p.close();
 }

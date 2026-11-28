@@ -20,6 +20,9 @@ const inList = editor => editor.isActive('listItem') || editor.isActive('taskIte
 // Tab / Shift+Tab move list items one level deeper / shallower.
 export const ListIndent = Extension.create({
   name: 'listIndent',
+  addOptions() {
+    return { onShiftTabOut: null }; // called for Shift+Tab outside a list (e.g. back to the title)
+  },
   addCommands() {
     return {
       indentItem: () => ({ commands }) => commands.sinkListItem('listItem') || commands.sinkListItem('taskItem'),
@@ -39,6 +42,7 @@ export const ListIndent = Extension.create({
       },
       'Shift-Tab': () => {
         if (inList(this.editor)) { this.editor.commands.outdentItem(); return true; }
+        if (this.options.onShiftTabOut) { this.options.onShiftTabOut(); return true; }
         return false;
       },
     };
@@ -63,7 +67,7 @@ const TaskListTight = Extension.create({
   },
 });
 
-function create(element, { placeholder = '', onUpdate, onTransaction } = {}) {
+function create(element, { placeholder = '', onUpdate, onTransaction, onShiftTabOut } = {}) {
   return new Editor({
     element,
     extensions: [
@@ -79,7 +83,7 @@ function create(element, { placeholder = '', onUpdate, onTransaction } = {}) {
       TableHeader,
       TableCell,
       Placeholder.configure({ placeholder }),
-      ListIndent,
+      ListIndent.configure({ onShiftTabOut }),
       TaskListTight,
       Markdown.configure({ html: true, tightLists: true, bulletListMarker: '-', breaks: true, transformPastedText: true }),
     ],

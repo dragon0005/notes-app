@@ -29,12 +29,13 @@ const BUTTONS = [
   { id: 'link', label: '🔗', title: 'Link', run: null, active: 'link' },
 ];
 
-export function createRichEditor(mount, toolbar, { onChange, placeholder }) {
+export function createRichEditor(mount, toolbar, { onChange, placeholder, onShiftTabOut }) {
   let editable = true;
   const buttons = new Map();
 
   const editor = window.NotesEditor.create(mount, {
     placeholder,
+    onShiftTabOut,
     onUpdate: () => onChange(getMarkdown()),
     onTransaction: () => refreshToolbar(),
   });
