@@ -11,6 +11,7 @@ A Markdown note-taking app that runs in the browser (no server) and backs every 
   - **Delete forever** removes the file, but the **Recover** tab finds it in git history and brings it back.
 - **Multiple devices:** the app pulls on open, on focus and every 60s. If the same note was edited on two devices, both versions are kept: the other device's version stays in place and yours is saved as a `(conflict …)` copy.
 - **Token security:** the GitHub token is encrypted with your passphrase (PBKDF2 + AES-GCM) and only decrypted in memory. You enter the passphrase each time you open the app.
+- **Add a device:** set up another phone or computer by scanning a QR code and typing a one-time code, with no token to paste.
 
 ## Setup
 
@@ -29,7 +30,13 @@ In GitHub, go to **Settings → Developer settings → Personal access tokens �
 - **Expiration:** your choice. When it expires, use *Settings → Replace token* in the app.
 
 ### 4. Connect
-Open the app and enter your username, `notes-data`, the token and a passphrase. Repeat this on each device.
+Open the app and enter your username, `notes-data`, the token and a passphrase.
+
+### 5. Add your other devices
+On a device that's already connected, press **📱 Add a device** (bottom left). On the new device, scan the QR code or open the link, type the one-time code shown, and choose a passphrase for that device. After that it unlocks with just the passphrase.
+- The link holds the token encrypted with the one-time code (PBKDF2 + AES-GCM). It's useless without the code, and it stops working after 30 minutes.
+- The link's data sits after `#`, so it never reaches GitHub Pages or any server.
+- If a link and its code both leak, replace the token on GitHub (*Settings → Replace token* in the app).
 
 ## Notes repo layout
 ```

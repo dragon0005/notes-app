@@ -31,6 +31,25 @@
     </form>
   </section>
 
+  <!-- Join from an "Add a device" link -->
+  <section id="screen-join" class="screen center" hidden>
+    <form id="join-form" class="card">
+      <h1>Add this device</h1>
+      <p class="muted">Enter the code shown on your other device, then choose a passphrase for this one. You'll use only the passphrase from now on.</p>
+      <label>Code from your other device
+        <input name="code" required autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-XXXX" class="code-input">
+      </label>
+      <label>Passphrase for this device
+        <input name="pass" type="password" required minlength="6" autocomplete="new-password">
+        <small class="muted">Can be the same one you use on your other devices.</small>
+      </label>
+      <label>Repeat passphrase <input name="pass2" type="password" required autocomplete="new-password"></label>
+      <p class="error" id="join-error" hidden></p>
+      <button class="primary" type="submit">Connect</button>
+      <button type="button" class="link" id="join-manual">Set up by hand with a token instead</button>
+    </form>
+  </section>
+
   <!-- Unlock -->
   <section id="screen-lock" class="screen center" hidden>
     <form id="lock-form" class="card">
@@ -65,6 +84,7 @@
       <ul id="note-list" class="note-list"></ul>
       <footer class="sidebar-footer">
         <button id="btn-guide" title="How to format notes">📖 Guide</button>
+        <button id="btn-add-device" title="Set up this app on another phone or computer">📱 <span class="long">Add a device</span><span class="short">Add device</span></button>
       </footer>
     </aside>
 
@@ -158,6 +178,29 @@
     </div>
   </dialog>
 
+  <!-- Add a device -->
+  <dialog id="dlg-device">
+    <header class="bar">
+      <strong>Add a device</strong>
+      <span class="spacer"></span>
+      <button class="icon" data-close aria-label="Close">✕</button>
+    </header>
+    <div class="device">
+      <ol class="device-steps">
+        <li>On the new phone or computer, scan this QR code with the camera, or open the link.</li>
+        <li>Type this code there, and choose a passphrase for that device.</li>
+      </ol>
+      <div id="device-qr" class="device-qr" aria-label="QR code with the link"></div>
+      <div id="device-code" class="device-code" aria-label="One-time code"></div>
+      <p id="device-expiry" class="muted small device-expiry"></p>
+      <div class="device-actions">
+        <button id="btn-device-copy">Copy link</button>
+        <button id="btn-device-new">New code</button>
+      </div>
+      <p class="muted small">The link is useless without the code, so you can send it by email or chat; give the code separately. It works for 30 minutes. If a link and its code ever get out, replace the token on GitHub (Settings → Replace token).</p>
+    </div>
+  </dialog>
+
   <!-- Settings dialog -->
   <dialog id="dlg-settings">
     <header class="bar">
@@ -193,6 +236,7 @@
   <script src="vendor/purify.min.js"></script>
   <script src="vendor/diff.min.js"></script>
   <script src="vendor/editor.min.js"></script>
+  <script src="vendor/qrcode.min.js"></script>
   <script type="module" src="js/app.js"></script>
 </body>
 </html>

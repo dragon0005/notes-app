@@ -306,6 +306,14 @@ pre.diff .del { background: var(--del-bg); display: block; text-decoration: line
   padding: 8px 12px;
   padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px));
   border-top: 1px solid var(--border);
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.sidebar-footer .short { display: none; }
+@media (max-width: 340px) {
+  .sidebar-footer .long { display: none; }
+  .sidebar-footer .short { display: inline; }
 }
 dialog.guide {
   position: fixed;
@@ -381,3 +389,30 @@ dialog.guide[open] { display: flex; flex-direction: column; }
   .history-list { border-right: none; border-bottom: 1px solid var(--border); }
   dialog.big { width: 100vw; height: 100dvh; max-height: 100dvh; max-width: 100vw; border-radius: 0; }
 }
+
+/* add a device */
+#dlg-device { width: min(400px, calc(100vw - 24px)); }
+.device { padding: 4px 18px 18px; display: flex; flex-direction: column; gap: 12px; overflow: auto; }
+.device-steps { margin: 8px 0 0; padding-left: 1.3em; font-size: 14px; display: grid; gap: 4px; }
+.device-qr {
+  align-self: center;
+  width: min(240px, 70vw);
+  aspect-ratio: 1;
+  background: #fff; /* QR codes need a light background to scan, also in dark mode */
+  border-radius: 8px;
+  border: 1px solid var(--border);
+}
+.device-qr svg { display: block; width: 100%; height: 100%; }
+.device-code {
+  align-self: center;
+  font: 600 26px/1.2 var(--mono);
+  letter-spacing: .08em;
+  user-select: all;
+  min-height: 1.2em;
+}
+.device-expiry { margin: -6px 0 0; text-align: center; }
+.device-actions { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
+.device.expired .device-qr, .device.expired .device-code { opacity: .2; filter: blur(2px); }
+.device.expired .device-expiry { color: var(--danger); }
+.device > p { margin: 0; }
+.code-input { font-family: var(--mono); letter-spacing: .08em; text-transform: uppercase; }

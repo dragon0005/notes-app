@@ -1,5 +1,5 @@
 import * as store from './store.js';
-import { encryptSecret, decryptSecret } from './crypto.js';
+import { encryptSecret, decryptSecret, randomCode, formatCode, encryptInvite, decryptInvite } from './crypto.js';
 import { GitHub } from './github.js';
 import { Sync } from './sync.js';
 import { render, newId } from './markdown.js';
@@ -11,6 +11,7 @@ const LOCAL_SAVE_MS = 500;
 const PUSH_IDLE_MS = 10000;
 const PULL_EVERY_MS = 60000;
 const SNAPSHOT_EVERY_MS = 5 * 60000;
+const INVITE_MS = 30 * 60000; // "Add a device" links work for 30 minutes
 const CONTENT = ['title', 'body', 'tags', 'created', 'updated', 'version', 'folder'];
 
 const $ = s => document.querySelector(s);
@@ -46,11 +47,12 @@ function saveConfig(cfg) { localStorage.setItem(CONFIG_KEY, JSON.stringify(cfg))
 
 // ---------- screens ----------
 function showScreen(name) {
-  for (const s of ['setup', 'lock', 'app']) $(`#screen-${s}`).hidden = s !== name;
+  for (const s of ['setup', 'lock', 'join', 'app']) $(`#screen-${s}`).hidden = s !== name;
   if (name === 'lock') {
     $('#lock-repo').textContent = `${state.config.owner}/${state.config.repo}`;
     setTimeout(() => $('#lock-form [name=pass]').focus(), 0);
   }
+  if (name === 'join') setTimeout(() => $('#join-form [name=code]').focus(), 0);
   if (name === 'setup' && state.config) {
     const f = $('#setup-form');
     f.owner.value = state.config.owner;
@@ -118,6 +120,44 @@ $('#lock-form').addEventListener('submit', async ev => {
 });
 
 $('#forgot').addEventListener('click', () => showScreen('setup'));
+
+// ---------- joining from an "Add a device" link ----------
+const joinData = () => (location.hash.startsWith('#join=') ? location.hash.slice(6) : null);
+const clearJoinHash = () => history.replaceState(null, '', location.pathname + location.search);
+
+$('#join-form').addEventListener('submit', async ev => {
+  ev.preventDefault();
+  const f = ev.target;
+  if (f.pass.value !== f.pass2.value) return showError('#join-error', 'Passphrases do not match.');
+  showError('#join-error', '');
+  const btn = f.querySelector('button[type=submit]');
+  btn.disabled = true;
+  btn.textContent = 'Connecting…';
+  try {
+    const { owner, repo, branch, token } = await decryptInvite(joinData() || '', f.code.value);
+    await new GitHub({ token, owner, repo }).getRepo(); // the token still works?
+    const old = state.config;
+    if (old && (old.owner !== owner || old.repo !== repo)) {
+      const dirty = (await store.allNotes()).some(n => n.dirty);
+      if (!confirm(`This browser is connected to ${old.owner}/${old.repo}. Switching to ${owner}/${repo} clears the notes cached here${dirty ? ' (including UNSYNCED changes)' : ''}. Continue?`)) return;
+      await store.clearAll();
+    }
+    saveConfig({ owner, repo, branch: branch || 'main', secret: await encryptSecret(token, f.pass.value) });
+    f.reset();
+    clearJoinHash();
+    await start(token);
+  } catch (e) {
+    showError('#join-error', e.status === 404 || e.status === 401
+      ? 'The token in this link no longer works. Replace it on your other device (Settings → Replace token), then make a new link.'
+      : e.message);
+    if (/code/i.test(e.message)) f.code.select();
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Connect';
+  }
+});
+
+$('#join-manual').addEventListener('click', () => { clearJoinHash(); showScreen(state.config ? 'lock' : 'setup'); });
 
 // ---------- start / sync wiring ----------
 let started = false;
@@ -632,6 +672,70 @@ $('#btn-reset').addEventListener('click', async () => {
   location.reload();
 });
 
+// ---------- add a device ----------
+const invite = { link: null, expires: 0, timer: null };
+
+function showInviteExpiry() {
+  const left = invite.expires - Date.now();
+  const expired = left <= 0;
+  $('.device').classList.toggle('expired', expired);
+  $('#btn-device-copy').disabled = expired || !invite.link;
+  const at = new Date(invite.expires).toLocaleTimeString(undefined, { timeStyle: 'short' });
+  $('#device-expiry').textContent = !invite.link ? 'Making a code…'
+    : expired ? 'This code has expired. Press New code.'
+    : `Works until ${at} (${Math.ceil(left / 60000)} min left).`;
+}
+
+async function makeInvite() {
+  const btn = $('#btn-device-new');
+  btn.disabled = true;
+  invite.link = null;
+  $('#device-qr').replaceChildren();
+  $('#device-code').textContent = '…';
+  showInviteExpiry();
+  try {
+    const code = randomCode();
+    const expires = Date.now() + INVITE_MS;
+    const { owner, repo, branch } = state.config;
+    const data = await encryptInvite({ owner, repo, branch, token: state.token, expires }, code);
+    const link = `${location.origin}${location.pathname}#join=${data}`;
+    const qr = qrcode(0, 'M');
+    qr.addData(link);
+    qr.make();
+    $('#device-qr').innerHTML = qr.createSvgTag({ cellSize: 4, margin: 4, scalable: true });
+    $('#device-code').textContent = formatCode(code);
+    Object.assign(invite, { link, expires });
+  } finally {
+    btn.disabled = false;
+    showInviteExpiry();
+  }
+}
+
+$('#btn-add-device').addEventListener('click', () => {
+  $('#dlg-device').showModal();
+  clearInterval(invite.timer);
+  invite.timer = setInterval(showInviteExpiry, 15000);
+  makeInvite();
+});
+$('#btn-device-new').addEventListener('click', makeInvite);
+$('#btn-device-copy').addEventListener('click', async () => {
+  const btn = $('#btn-device-copy');
+  try {
+    await navigator.clipboard.writeText(invite.link);
+    btn.textContent = 'Copied ✓';
+    setTimeout(() => { btn.textContent = 'Copy link'; }, 2000);
+  } catch {
+    prompt('Copy this link:', invite.link);
+  }
+});
+$('#dlg-device').addEventListener('close', () => {
+  // Don't leave a working link lying around in the page.
+  clearInterval(invite.timer);
+  Object.assign(invite, { link: null, expires: 0 });
+  $('#device-qr').replaceChildren();
+  $('#device-code').textContent = '';
+});
+
 // ---------- formatting guide ----------
 const GUIDE = [
   ['Bold', '**bold text**'],
@@ -675,7 +779,7 @@ Anyone can use this app. Each person keeps their notes in **their own** private 
    - the token
    - a passphrase they'll remember (asked each time the app opens)
 
-They repeat step 4 on each of their devices (same token, or a new one).
+**On their other devices:** once the app works on one device, they press **📱 Add a device** (bottom left), scan the QR code (or open the link) on the new device, type the one-time code shown, and choose a passphrase there. No token to paste. The link works for 30 minutes. (Entering the token by hand, as in step 4, still works too.)
 
 ---
 
@@ -742,4 +846,4 @@ if ('serviceWorker' in navigator) {
 }
 
 state.config = loadConfig();
-showScreen(state.config ? 'lock' : 'setup');
+showScreen(joinData() ? 'join' : state.config ? 'lock' : 'setup');
