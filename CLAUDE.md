@@ -1,0 +1,24 @@
+# Notes app — context for Claude
+
+Browser-only Markdown notes app. This repo is the **app code** (public, served by GitHub Pages from `main` at https://dragon0005.github.io/notes-app/). Notes live in a **separate private repo**, `dragon0005/notes-data`, written by the app through the GitHub API with a fine-grained token.
+
+## Architecture
+- Plain ES modules, no build step for deploy. Entry: `index.html` → `js/app.js` (UI).
+- `js/store.js` — IndexedDB (`notes`, `revisions`, `meta`); `updateNote(id, fn)` is an atomic read-modify-write.
+- `js/sync.js` — pull then push; each note tracks `baseSha`/`basePath`. One batched commit per sync via the Git Data API (`js/github.js`); a 422 on the ref update means the branch moved → pull and retry (max 3). Edits on two devices → remote version stays, local becomes a `(conflict …)` copy.
+- `js/crypto.js` — token encrypted with the passphrase (PBKDF2 310k → AES-GCM), stored in localStorage `notes-app:config`.
+- `js/markdown.js` — YAML front matter + Markdown; files are `notes/<id>.md`, `trash/<id>.md`.
+- `js/editor.js` — visual editor + toolbar over `vendor/editor.min.js` (Tiptap 2.27.3 + tiptap-markdown 0.8.10). Notes are still saved as Markdown.
+- `sw.js` — network-first service worker. **Bump `CACHE` whenever app files change.**
+
+## Editing the visual editor
+- Source is `tools/editor-entry.js` (Tab/Shift+Tab list indent, checklist tight lists, Markdown options). After changing it: `cd tools && npm install && npm run build`, and commit the rebuilt `vendor/editor.min.js`.
+- All `@tiptap/*` packages must stay on the same version (pinned with `overrides` in `tools/package.json`); mixed versions break the bundle.
+- Underline/highlight are saved as `<u>`/`<mark>`; Tab outside lists inserts two non-breaking spaces.
+
+## Testing
+Serve locally with `python3 -m http.server 8000`. Previous sessions verified changes with headless Chrome (puppeteer-core + `/Applications/Google Chrome.app`) and sync tests with fake-indexeddb; those scripts lived in a temporary scratchpad and may need recreating.
+
+## Workflow
+- Only commit, push or merge when the user asks. For bigger features the user may ask for a separate branch first.
+- After anything reaches `main`, wait for the Pages build and smoke-test the live site.
