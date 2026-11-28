@@ -58,6 +58,20 @@ python3 -m http.server 8000
 # http://localhost:8000
 ```
 
+### Tests
+The `tests/` folder has automated tests. Browser tests drive your installed Google Chrome (set `CHROME_PATH` if it's somewhere unusual) and start their own local server.
+```
+cd tests && npm install
+npm test                                            # everything
+npm run test:sync                                   # sync engine (two simulated devices) + crypto
+npm run test:editor                                 # visual editor, laptop and phone widths
+npm run test:guide                                  # Guide panel
+npm run test:device                                 # Add a device (two browser profiles)
+node run.mjs https://dragon0005.github.io/notes-app/  # browser tests against the live site
+```
+Screenshots go to `tests/screenshots/` (not committed). Browser tests never touch GitHub: they use local data only, or a stubbed GitHub API.
+
+### Editor bundle
 The visual editor ([Tiptap](https://tiptap.dev) + `tiptap-markdown`) is pre-bundled into `vendor/editor.min.js`. Rebuild it only after changing `tools/editor-entry.js` or upgrading the editor:
 ```
 cd tools && npm install && npm run build

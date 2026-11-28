@@ -1,0 +1,18 @@
+{
+  "name": "notes-app-tests",
+  "private": true,
+  "type": "module",
+  "description": "Tests for the notes app. Browser tests drive a local Chrome with puppeteer-core.",
+  "scripts": {
+    "test": "node run.mjs",
+    "test:sync": "node sync.test.mjs",
+    "test:editor": "node editor.test.mjs",
+    "test:device": "node device.test.mjs",
+    "test:guide": "node guide.test.mjs"
+  },
+  "devDependencies": {
+    "fake-indexeddb": "6.0.0",
+    "jsqr": "1.4.0",
+    "puppeteer-core": "23.11.1"
+  }
+}

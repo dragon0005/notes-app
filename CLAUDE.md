@@ -17,7 +17,10 @@ Browser-only Markdown notes app. This repo is the **app code** (public, served b
 - Underline/highlight are saved as `<u>`/`<mark>`; Tab outside lists inserts two non-breaking spaces.
 
 ## Testing
-Serve locally with `python3 -m http.server 8000`. Previous sessions verified changes with headless Chrome (puppeteer-core + `/Applications/Google Chrome.app`) and sync tests with fake-indexeddb; those scripts lived in a temporary scratchpad and may need recreating.
+- `cd tests && npm install && npm test` runs everything: `sync.test.mjs` (fake-indexeddb + in-memory GitHub mock, two devices), `editor.test.mjs`, `guide.test.mjs`, `device.test.mjs` (puppeteer-core with the local Chrome, at 1280px and 390px).
+- Browser tests start their own static server (`tests/helpers.mjs`); pass a URL to test the live site instead: `node run.mjs https://dragon0005.github.io/notes-app/`.
+- Add checks to the matching file when changing a feature, and run the whole suite before reporting work as done. Look at the screenshots in `tests/screenshots/`.
+- To try the app by hand: `python3 -m http.server 8000` in the repo root.
 
 ## Workflow
 - Only commit, push or merge when the user asks. For bigger features the user may ask for a separate branch first.
