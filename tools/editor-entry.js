@@ -31,7 +31,11 @@ export const ListIndent = Extension.create({
       Tab: () => {
         if (inList(this.editor)) { this.editor.commands.indentItem(); return true; }
         if (this.editor.isActive('codeBlock')) return this.editor.commands.insertContent('  ');
-        return false; // let Tab move focus normally outside lists
+        // Elsewhere, Tab indents the text by two spaces instead of leaving the editor.
+        // Non-breaking spaces, because Markdown drops ordinary leading spaces.
+        const { state, dispatch } = this.editor.view;
+        dispatch(state.tr.insertText('  '));
+        return true;
       },
       'Shift-Tab': () => {
         if (inList(this.editor)) { this.editor.commands.outdentItem(); return true; }
