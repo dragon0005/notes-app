@@ -601,7 +601,46 @@ $('#btn-reset').addEventListener('click', async () => {
   location.reload();
 });
 
+// ---------- formatting guide ----------
+const GUIDE = [
+  ['Bold', '**bold text**'],
+  ['Italic', '*italic text*'],
+  ['Bold + italic', '***bold and italic***'],
+  ['Underline', '<u>underlined text</u>'],
+  ['Strikethrough', '~~crossed out~~'],
+  ['Highlight', '<mark>highlighted</mark>'],
+  ['Headings', '# Big heading\n## Medium heading\n### Small heading'],
+  ['Horizontal line', 'Above the line\n\n---\n\nBelow the line'],
+  ['Bulleted list', '- Apples\n- Bananas\n  - Indent with 2 spaces'],
+  ['Numbered list', '1. First\n2. Second\n3. Third'],
+  ['Checklist', '- [ ] To do\n- [x] Done'],
+  ['Quote', '> A quoted line'],
+  ['Inline code', 'Run `npm install`'],
+  ['Code block', '```\nconst x = 1;\n```'],
+  ['Link', '[Google](https://google.com)'],
+  ['Image', '![Alt text](https://picsum.photos/120/60)'],
+  ['Table', '| Item | Qty |\n|------|-----|\n| Milk | 2   |\n| Eggs | 12  |'],
+  ['New paragraph', 'Leave an empty line\n\nbetween paragraphs'],
+];
+
+function openGuide() {
+  const dlg = $('#dlg-guide');
+  const rows = $('#guide-rows');
+  if (!rows.childElementCount) {
+    for (const [name, md] of GUIDE) {
+      rows.append(el('section', { className: 'guide-row' },
+        el('h4', { textContent: name }),
+        el('pre', { className: 'guide-src', textContent: md }),
+        el('div', { className: 'guide-out markdown', innerHTML: render(md) })));
+    }
+  }
+  if (dlg.open) dlg.close(); else dlg.show();
+}
+
 // ---------- misc wiring ----------
+$('#btn-guide').addEventListener('click', openGuide);
+$('#btn-guide-mobile').addEventListener('click', openGuide);
+$('#dlg-guide').addEventListener('keydown', e => { if (e.key === 'Escape') $('#dlg-guide').close(); });
 $('#btn-new').addEventListener('click', newNote);
 $('#btn-sync').addEventListener('click', () => syncNow());
 $('#btn-history').addEventListener('click', openHistory);

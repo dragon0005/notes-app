@@ -63,6 +63,9 @@
         </nav>
       </div>
       <ul id="note-list" class="note-list"></ul>
+      <footer class="sidebar-footer">
+        <button id="btn-guide" title="How to format notes">📖 Guide</button>
+      </footer>
     </aside>
 
     <main id="editor-pane">
@@ -71,6 +74,7 @@
       <div id="editor" hidden>
         <header class="bar editor-bar">
           <button id="btn-back" class="icon mobile-only" aria-label="Back">←</button>
+          <button id="btn-guide-mobile" class="mobile-only" title="How to format notes">Guide</button>
           <div class="seg" role="group" aria-label="View mode">
             <button data-mode="edit">Edit</button>
             <button data-mode="split" class="desktop-only">Split</button>
@@ -122,6 +126,17 @@
         <div id="history-content" class="history-content muted">Pick a version on the left.</div>
       </div>
     </div>
+  </dialog>
+
+  <!-- Formatting guide (floating, non-modal so you can keep typing) -->
+  <dialog id="dlg-guide" class="guide">
+    <header class="bar">
+      <strong>Formatting guide</strong>
+      <span class="spacer"></span>
+      <button class="icon" data-close aria-label="Close">✕</button>
+    </header>
+    <p class="muted small guide-intro">Type the left side in a note; it shows like the right side in Preview or Split view.</p>
+    <div id="guide-rows" class="guide-rows"></div>
   </dialog>
 
   <!-- Settings dialog -->
